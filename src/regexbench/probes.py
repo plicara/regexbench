@@ -65,8 +65,12 @@ def _in_category(char: str, category: str) -> bool:
     return inside != category.startswith("NOT_")
 
 
-def _class(items: list) -> tuple[list[str], list[str]]:
-    """Characters inside and just outside a character class."""
+def _class(items: list, alphabet: str = "") -> tuple[list[str], list[str]]:
+    """Characters inside and just outside a character class.
+
+    alphabet: characters the patterns are written with, which are the likeliest
+    to be in one pattern's class and not in the other's.
+    """
     negated = bool(items) and _name(items[0][0]) == "NEGATE"
     tests = []
     named: list[str] = []
@@ -80,6 +84,7 @@ def _class(items: list) -> tuple[list[str], list[str]]:
         elif kind == "RANGE":
             low, high = av
             named += [chr(low), chr(high), chr((low + high) // 2)]
+            named += [chr(code) for code in (low + 1, high - 1) if low < code < high]
             edges += [chr(code) for code in (low - 1, high + 1) if 0 <= code <= 0x10FFFF]
             tests.append(lambda ch, lo=low, hi=high: lo <= ord(ch) <= hi)
         elif kind == "CATEGORY":
@@ -91,7 +96,8 @@ def _class(items: list) -> tuple[list[str], list[str]]:
         return any(test(char) for test in tests) != negated
 
     candidates = list(dict.fromkeys(named + edges + list(_POOL)))
-    return [ch for ch in candidates if inside(ch)], [ch for ch in candidates if not inside(ch)]
+    members = [ch for ch in dict.fromkeys(candidates + list(alphabet)) if inside(ch)]
+    return members, [ch for ch in candidates if not inside(ch)]
 
 
 class _Walker:
@@ -108,6 +114,7 @@ class _Walker:
         self.probing = probing
         self.groups: dict[int, str] = {}
         self.outside: list[str] = []
+        self.alphabet = ""
         self.pumps: list[tuple[str, str]] = []
         self.extra: list[str] = []  # lookaround bodies and what satisfies lookaheads
 
@@ -159,11 +166,12 @@ class _Walker:
         if kind == "LITERAL":
             return [chr(av)]
         if kind == "NOT_LITERAL":
-            return [next(ch for ch in _POOL if ord(ch) != av)]
+            # [^x] parses to this: every pool or pattern character but x.
+            return list(dict.fromkeys(ch for ch in _POOL + self.alphabet if ord(ch) != av))
         if kind == "ANY":
-            return ["a", "\u00e9"]
+            return ["a", "\u00e9", "\n"] if self.probing else ["a", "\u00e9"]
         if kind == "IN":
-            inside, outside = _class(av)
+            inside, outside = _class(av, self.alphabet)
             self.outside += outside
             return inside[:_OPTIONS]
         if kind == "BRANCH":
@@ -273,8 +281,11 @@ def probes(
 ) -> list[str]:
     """Members and near misses of every pattern, plus the examples, shortest first."""
     examples = list(examples)
+    patterns = list(patterns)
+    alphabet = "".join(dict.fromkeys("".join(patterns)))[:32]
     per_pattern: list[list[str]] = []
     swaps: list[str] = []
+    folds: list[str] = []
     for pattern in patterns:
         tree = _parse(pattern)
         if tree is None:
@@ -284,15 +295,20 @@ def probes(
             _Walker(minimal=True, probing=True),
             _Walker(last_branch=True, probing=True),
         ]
+        for each in walkers:
+            each.alphabet = alphabet
         members = _interleave([walker.sequence(tree) for walker in walkers])
         members += [text for walker in walkers for text in walker.extra]
         walker = walkers[0]
         if tree.state.flags & _c.SRE_FLAG_IGNORECASE:
             members += [member.swapcase() for member in members]
+            # Letters that Unicode case folding ties to ASCII ones: dotless i,
+            # dotted capital I, long s and the Kelvin sign.
+            folds += ["\u0131", "\u0130", "\u017f", "\u212a"]
         per_pattern.append(list(dict.fromkeys(members)))
         swaps += walker.outside
     swaps = list(dict.fromkeys(swaps))[:16]
-    swaps = list(dict.fromkeys(swaps + ["\u0663", "\u00e9", "!", "a", "0"]))
+    swaps = list(dict.fromkeys(swaps + ["\u0663", "\u00e9", "!", "a", "0"] + folds))
 
     # Examples first, then the patterns' members taken in turn, so that with two
     # patterns both get mutated, not just the first one's.

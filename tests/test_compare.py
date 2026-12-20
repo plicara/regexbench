@@ -122,6 +122,21 @@ def test_a_trailing_newline_difference_survives_the_probe_budget():
         # a difference behind the second branch of an alternation
         (r"/(^|[^'\"])(https?:\/\/twitter\.com\/(?:#!\/)?(\w+)\/status(?:es)?\/(\d+))/",
          r"/(^|[^'\"])(https?:\/\/twitter\.com\/(?:#!\/)?([a-zA-Z0-9_]+)\/status(?:es)?\/(\d+))/"),
+        # a class tries the characters the patterns are written with
+        (r"""name\s*=\s*['"]([^'"]+)['"]""", r"""name\s*=\s*['"]([^']+)['"]"""),
+        (r"[!$][A-Z]{2}VD[MO][^*!$]*\*[0-9A-Fa-f]{2}", r"[!$][A-Z]{2}VD[MO][^*!]*\*[0-9A-Fa-f]{2}"),
+        # [^ ] parses to one negated character, which tries more than one
+        (r".*Using ([^\s]+) as checkpoint file$", r".*Using ([^ ]+) as checkpoint file$"),
+        # the characters just inside a range's ends
+        (r"url=([\w\d\:/\\\?\.=-_]+)", r"url=([\w\d\:/\\\?\.=_]+)"),
+        # a range's middle is still swapped in when another class has many outsiders
+        (r" *(,|\.) *([^ 0-9])", r" *(,|\.) *([^ 09])"),
+        # Unicode case folding: dotless i, dotted capital I
+        (r"[^ a-zA-Z0-9\-]", r"(?i)[^ a-zA-Z0-9\-]"),
+        (r'([\\"]|[^\ -~])', r'(?i)([\\"]|[^\ -~])'),
+        # . under (?s) tries a newline
+        (r'(?s)<div[^>]+class="col-inner"[^>]*?>.*?<a[^>]+href="([^"]+)"',
+         r'(?s)<div[^>]+class="col-inner"[^>]*?>[^\n]*?<a[^>]+href="([^"]+)"'),
     ],
 )
 def test_differences_found_by_the_oracle_are_found(a, b):
