@@ -14,7 +14,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
-from .engines import run
+from .engines import PatternError, run
 from .probes import pumps
 
 __all__ = ["safety", "Safety"]
@@ -31,6 +31,7 @@ class Safety:
     risk: str  # "linear", "polynomial" or "exponential"
     attack: str | None = None
     timings: list[tuple[int, float | None]] = field(default_factory=list)
+    mode: str = "search"
 
     @property
     def ok(self) -> bool:
@@ -38,15 +39,17 @@ class Safety:
 
     def summary(self) -> str:
         if self.attack is None:
-            return f"{self.risk}: no attack string slowed it down"
+            return f"{self.risk} ({self.mode}): no attack string slowed it down"
         shown = ", ".join(
             f"{'timed out' if seconds is None else f'{seconds:.3g}s'} at {length} chars"
             for length, seconds in self.timings[-3:]
         )
-        attack = repr(self.attack) if len(self.attack) <= 60 else (
-            f"{self.attack[:30]!r} ... {self.attack[-10:]!r} ({len(self.attack)} chars)"
+        attack = (
+            repr(self.attack)
+            if len(self.attack) <= 60
+            else (f"{self.attack[:30]!r} ... {self.attack[-10:]!r} ({len(self.attack)} chars)")
         )
-        return f"{self.risk}: {shown}\nattack: {attack}"
+        return f"{self.risk} ({self.mode}): {shown}\nattack: {attack}"
 
 
 def _attack(prefix: str, pump: str, suffix: str, length: int) -> str:
@@ -87,6 +90,10 @@ def safety(
     >>> safety(r"^\\d{3}-\\d{4}$").risk
     'linear'
     """
+    try:
+        run(pattern, [], engine=engine, mode=mode)  # report a bad pattern before timing anything
+    except PatternError as exc:
+        raise PatternError(f"pattern {pattern!r} in {engine}: {exc}") from exc
     candidates = [(p, b, s) for p, b in pumps(pattern)[:8] for s in _SUFFIXES]
     series: dict[int, list[tuple[int, float]]] = {i: [] for i in range(len(candidates))}
     started = time.monotonic()
@@ -100,7 +107,7 @@ def safety(
             if outcome.matched is None and outcome.seconds:  # this one hung
                 history = series[index] + [(length, None)]
                 risk = "exponential" if length <= 256 else "polynomial"
-                return Safety(risk, texts[index], history)  # type: ignore[arg-type]
+                return Safety(risk, texts[index], history, mode)  # type: ignore[arg-type]
             series[index].append((length, outcome.seconds))
         worst = _worst(series)
         if worst[1] is not None or time.monotonic() - started > budget:
@@ -108,7 +115,8 @@ def safety(
 
     worst = _worst(series)
     if worst[1] is None:
-        return Safety("linear")
+        return Safety("linear", mode=mode)
     index = worst[1]
     risk = "exponential" if worst[0] >= _EXPLODING else "polynomial"
-    return Safety(risk, _attack(*candidates[index], series[index][-1][0]), series[index])
+    attack = _attack(*candidates[index], series[index][-1][0])
+    return Safety(risk, attack, series[index], mode)  # type: ignore[arg-type]

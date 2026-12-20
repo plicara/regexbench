@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from .engines import DEFAULT_TIMEOUT, run
+from .engines import DEFAULT_TIMEOUT, PatternError, run
 
 __all__ = ["check", "Check", "Failure"]
 
@@ -56,7 +56,10 @@ def check(
     """
     expected = [(text, True) for text in match] + [(text, False) for text in reject]
     texts = [text for text, _ in expected]
-    outcomes = run(pattern, texts, engine=engine, mode=mode, timeout=timeout)
+    try:
+        outcomes = run(pattern, texts, engine=engine, mode=mode, timeout=timeout)
+    except PatternError as exc:
+        raise PatternError(f"pattern {pattern!r} in {engine}: {exc}") from exc
     failures = [
         Failure(text, want, outcome.matched)
         for (text, want), outcome in zip(expected, outcomes, strict=True)
