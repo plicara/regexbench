@@ -26,10 +26,10 @@ except ImportError:  # pragma: no cover - Python 3.10
 
 __all__ = ["probes", "members", "pumps"]
 
-_OPTIONS = 32  # strings kept per node
-_PER_SEQUENCE = 64  # strings kept per concatenation
+_OPTIONS = 64  # strings kept per node
+_PER_SEQUENCE = 256  # strings kept per concatenation
 _MAX_REPEAT = 64  # longest run a repeat is expanded to
-_MAX_PROBES = 2000
+_MAX_PROBES = 5000
 
 # Characters that tell common classes apart: ASCII letters of both cases, a
 # digit, underscore, space, punctuation, a newline, an accented letter, an
@@ -95,10 +95,21 @@ def _class(items: list) -> tuple[list[str], list[str]]:
 
 
 class _Walker:
-    def __init__(self) -> None:
+    def __init__(
+        self, minimal: bool = False, last_branch: bool = False, probing: bool = False
+    ) -> None:
+        # Each walk varies one part at a time from a base member, so different bases
+        # reach different strings. minimal: optional parts start absent and repeats
+        # at their minimum. last_branch: an alternation starts from its last branch.
+        # probing: also produce strings that are not meant to be members (one
+        # repeat too few or too many, a lookahead's text spliced in).
+        self.minimal = minimal
+        self.last_branch = last_branch
+        self.probing = probing
         self.groups: dict[int, str] = {}
         self.outside: list[str] = []
         self.pumps: list[tuple[str, str]] = []
+        self.extra: list[str] = []  # lookaround bodies and what satisfies lookaheads
 
     def sequence(self, items: Iterable, prefix: str = "") -> list[str]:
         """Members of a concatenation, varying one item at a time from a base."""
@@ -108,12 +119,37 @@ class _Walker:
             base = prefix + "".join(option[0] for option in options)
             options.append(self.item(op, av, base) or [""])
         base = [option[0] for option in options]
+        # A backreference repeats whatever its group matched, so when a group's
+        # option changes, the references to it in this sequence follow.
+        refs = {
+            av[0]: [i for i, (o, v) in enumerate(items) if _name(o) == "GROUPREF" and v == av[0]]
+            for op, av in items
+            if _name(op) == "SUBPATTERN" and av[0] is not None
+        }
+        group_at = {
+            i: av[0]
+            for i, (op, av) in enumerate(items)
+            if _name(op) == "SUBPATTERN" and av[0] in refs
+        }
+        ahead = [
+            options[i][1]
+            for i, (op, av) in enumerate(items)
+            if _name(op) == "ASSERT" and av[0] == 1 and len(options[i]) > 1
+        ]
+        if ahead:
+            # Text that satisfies every lookahead here, before and after the rest.
+            joined = "".join(ahead)
+            rest = "".join(base)
+            self.extra += [joined, joined + rest, rest + joined]
         results = ["".join(base)]
         # Round robin over positions, so a long pattern still varies its last item.
         for rank in range(1, max(map(len, options), default=1)):
             for index, option in enumerate(options):
                 if rank < len(option):
-                    results.append("".join(base[:index] + [option[rank]] + base[index + 1 :]))
+                    varied = base[:index] + [option[rank]] + base[index + 1 :]
+                    for ref in refs.get(group_at.get(index), []):
+                        varied[ref] = option[rank]
+                    results.append("".join(varied))
                     if len(results) >= _PER_SEQUENCE:
                         return list(dict.fromkeys(results))
         return list(dict.fromkeys(results))
@@ -132,6 +168,8 @@ class _Walker:
             return inside[:_OPTIONS]
         if kind == "BRANCH":
             branches = [self.sequence(branch, prefix) for branch in av[1]]
+            if self.last_branch:
+                branches.reverse()
             firsts = [branch[0] for branch in branches]
             rest = [option for branch in branches for option in branch[1:]]
             return list(dict.fromkeys(firsts + rest))[:_OPTIONS]
@@ -152,8 +190,12 @@ class _Walker:
             no = self.sequence(av[2], prefix) if av[2] is not None else [""]
             return list(dict.fromkeys(yes[:3] + no[:3]))
         if kind in ("ASSERT", "ASSERT_NOT"):
-            self.sequence(av[1], prefix)  # collect its classes and pumps
-            return [""]
+            body = self.sequence(av[1], prefix)  # also collects its classes and pumps
+            self.extra += body[:_OPTIONS]
+            # Zero-width, but the sequence keeps the body's first member as a hint
+            # for what the text after it must look like.
+            hint = self.probing and kind == "ASSERT" and av[0] == 1
+            return ["", *body[:1]] if hint else [""]
         return [""]  # anchors and anything zero-width
 
     def repeat(self, av, prefix: str) -> list[str]:
@@ -162,18 +204,26 @@ class _Walker:
         unbounded = high == _c.MAXREPEAT
         if unbounded or high > 1:
             self.pumps += [(prefix, option) for option in bodies[:3]]
-        counts = [low, low + 1, low + 2] if unbounded else [low, min(low + 1, high), high]
+        # A long run for an unbounded repeat, so a bounded rewrite such as {2,9}
+        # for {2,} shows; the boundary probes below sit just outside the limits.
+        counts = [low, low + 1, low + 2, low + 10] if unbounded else [low, min(low + 1, high), high]
         counts = sorted({min(count, max(low, _MAX_REPEAT)) for count in counts})
-        if counts[0] == 0 and len(counts) > 1:
+        if counts[0] == 0 and len(counts) > 1 and not self.minimal:
             # An optional part starts present, so a later one-character swap
             # can reach it; the empty choice is still tried as a variant.
             counts = counts[1:] + [0]
         options = [bodies[0] * count for count in counts]
+        # One repeat too few and one too many: not members, but where an
+        # off-by-one edit to the bounds shows.
+        outside = [low - 1] if low > 0 and self.probing else []
+        if self.probing and not unbounded and high + 1 <= _MAX_REPEAT:
+            outside.append(high + 1)
         if max(counts) >= 1:
             # Every other body once, so each character a class allows gets tried.
             lead = bodies[0] * max(low - 1, 0)
             options += [lead + alternative for alternative in bodies[1:]]
-        return list(dict.fromkeys(options))[:_OPTIONS]
+        options = options[: _OPTIONS - len(outside)] + [bodies[0] * count for count in outside]
+        return list(dict.fromkeys(options))
 
 
 def _parse(pattern: str):
@@ -212,6 +262,8 @@ def _near_misses(seed: str, swaps: list[str]) -> list[str]:
     for index in range(min(len(seed), 12)):
         out.append(seed[:index] + seed[index + 1 :])
         out.append(seed[:index] + seed[index] + seed[index:])
+        if seed[index].swapcase() != seed[index]:
+            out.append(seed[:index] + seed[index].swapcase() + seed[index + 1 :])
         out += [seed[:index] + swap + seed[index + 1 :] for swap in swaps]
     return out
 
@@ -227,13 +279,20 @@ def probes(
         tree = _parse(pattern)
         if tree is None:
             continue
-        walker = _Walker()
-        members = walker.sequence(tree)
+        walkers = [
+            _Walker(probing=True),
+            _Walker(minimal=True, probing=True),
+            _Walker(last_branch=True, probing=True),
+        ]
+        members = _interleave([walker.sequence(tree) for walker in walkers])
+        members += [text for walker in walkers for text in walker.extra]
+        walker = walkers[0]
         if tree.state.flags & _c.SRE_FLAG_IGNORECASE:
             members += [member.swapcase() for member in members]
-        per_pattern.append(members)
+        per_pattern.append(list(dict.fromkeys(members)))
         swaps += walker.outside
-    swaps = list(dict.fromkeys(swaps[:6] + ["\u0663", "\u00e9", "!", "a", "0"]))
+    swaps = list(dict.fromkeys(swaps))[:16]
+    swaps = list(dict.fromkeys(swaps + ["\u0663", "\u00e9", "!", "a", "0"]))
 
     # Examples first, then the patterns' members taken in turn, so that with two
     # patterns both get mutated, not just the first one's.
@@ -243,7 +302,7 @@ def probes(
     # each keeps its first edits (a trailing newline, a leading one, ...) rather
     # than the cap dropping every longer string.
     misses = [
-        [miss for miss in _near_misses(seed, swaps) if miss not in kept] for seed in seeds[:60]
+        [miss for miss in _near_misses(seed, swaps) if miss not in kept] for seed in seeds[:150]
     ]
     extra = list(dict.fromkeys(_interleave(misses)))[: max(0, _MAX_PROBES - len(kept))]
     result = sorted(kept | set(extra), key=lambda s: (len(s), s))

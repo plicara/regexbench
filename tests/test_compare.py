@@ -97,3 +97,37 @@ def test_a_trailing_newline_difference_survives_the_probe_budget():
     a, b = r"^\w+@\w+\.com$", r"^[A-Za-z0-9_]+@[A-Za-z0-9_]+\.com\Z"
     result = compare(a, b, mode="search", ascii=True)
     assert any(d.text.endswith("\n") and d.matched_by == "a" for d in result.differences)
+
+
+# Each case below is a difference compare missed, or lost while its probes were
+# tuned, found by searching
+# corpus pattern pairs with Hypothesis and with every short string.
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        # the shortest member: every optional part absent
+        (r"<\s*?[^>]+\s*?>", r"<\s*?[^>]*\s*?>"),
+        (r"\$[0-9]?[0-9]?[0-9]?((\,[0-9][0-9][0-9])*)?(\.[0-9][0-9])?$",
+         r"\$[0-9][0-9]?[0-9]?((\,[0-9][0-9][0-9])*)?(\.[0-9][0-9])?$"),
+        # text that satisfies several lookaheads at once
+        (r"^(?=.*\d)(?=.*[a-z])(?=.*[A-Z])(?=.*[^a-zA-Z0-9]).{8,20}$",
+         r"^(?=.*\d)(?=.*[a-z])(?=.*[A-Z])(?=.*[a-zA-Z0-9]).{8,20}$"),
+        (r"(?!(?!:)).+", r"(?!(?!:))\.+"),
+        # a backreference that follows its group's other options
+        (r"^(([fc0369])\2){3}$", r"^(([fc039])\2){3}$"),
+        (r"^#?(([fFcC0369])\2){3}$", r"(?i)^#?(([fFcC0369])\2){3}$"),
+        # a bounded rewrite of an unbounded repeat
+        (r"[\+]{0,1}(\d{10,13}|[\(][\+]{0,1}\d{2,}[\13)]*\d{5,13}|\d{2,6}[\-]{1}\d{2,13}[\-]*\d{3,13})",
+         r"[\+]{0,1}(\d{10,13}|[\(][\+]{0,1}\d{2,9}[\13)]*\d{5,13}|\d{2,6}[\-]{1}\d{2,13}[\-]*\d{3,13})"),
+        # a difference behind the second branch of an alternation
+        (r"/(^|[^'\"])(https?:\/\/twitter\.com\/(?:#!\/)?(\w+)\/status(?:es)?\/(\d+))/",
+         r"/(^|[^'\"])(https?:\/\/twitter\.com\/(?:#!\/)?([a-zA-Z0-9_]+)\/status(?:es)?\/(\d+))/"),
+    ],
+)
+def test_differences_found_by_the_oracle_are_found(a, b):
+    result = compare(a, b)
+    assert result.different
+    for difference in result.differences:
+        side = a if difference.matched_by == "a" else b
+        other = b if side is a else a
+        assert re.fullmatch(side, difference.text) and not re.fullmatch(other, difference.text)
