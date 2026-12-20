@@ -11,7 +11,7 @@ def run(capsys, *argv):
 def test_check_exits_zero_when_every_string_is_right(capsys):
     code, out = run(capsys, "check", r"^\d{3}$", "-m", "123", "-r", "12")
     assert code == 0
-    assert out.out.strip() == "2/2 correct"
+    assert out.out.strip() == "2/2 correct (fullmatch)"
 
 
 def test_check_exits_one_and_names_the_failure(capsys):

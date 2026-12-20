@@ -92,7 +92,8 @@ def compare(
         try:
             sides.append(run(pattern, texts, engine=side_engine, mode=mode, timeout=timeout))
         except PatternError as exc:
-            raise PatternError(f"pattern {name} ({pattern!r}) in {side_engine}: {exc}") from exc
+            label = f"pattern {name} ({pattern!r})" if a != b else f"pattern {pattern!r}"
+            raise PatternError(f"{label} in {side_engine}: {exc}") from exc
     left, right = sides
 
     differences: list[Difference] = []
