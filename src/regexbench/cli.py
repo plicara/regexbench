@@ -40,8 +40,12 @@ def _examples(path: str | None) -> tuple[list[str], list[str]]:
 def _check(args: argparse.Namespace) -> tuple[bool, dict, str]:
     match, reject = _examples(args.examples)
     result = check(
-        args.pattern, args.match + match, args.reject + reject,
-        engine=args.engine, mode=args.mode, timeout=args.timeout,
+        args.pattern,
+        args.match + match,
+        args.reject + reject,
+        engine=args.engine,
+        mode=args.mode,
+        timeout=args.timeout,
     )
     data = {
         "ok": result.ok,
@@ -51,7 +55,13 @@ def _check(args: argparse.Namespace) -> tuple[bool, dict, str]:
             {
                 "text": f.text,
                 "expected": "match" if f.expected else "reject",
-                "got": "timeout" if f.got is None else "match" if f.got else "reject",
+                "got": "error"
+                if f.error is not None
+                else "timeout"
+                if f.got is None
+                else "match"
+                if f.got
+                else "reject",
             }
             for f in result.failures
         ],
@@ -62,8 +72,15 @@ def _check(args: argparse.Namespace) -> tuple[bool, dict, str]:
 def _compare(args: argparse.Namespace) -> tuple[bool, dict, str]:
     match, reject = _examples(args.examples)
     result = compare(
-        args.a, args.b, engine=args.engine, engine_b=args.engine_b, mode=args.mode,
-        examples=match + reject, ascii=args.ascii, timeout=args.timeout, limit=args.limit,
+        args.a,
+        args.b,
+        engine=args.engine,
+        engine_b=args.engine_b,
+        mode=args.mode,
+        examples=match + reject,
+        ascii=args.ascii,
+        timeout=args.timeout,
+        limit=args.limit,
     )
     data = {
         "different": result.different,
@@ -122,23 +139,47 @@ def _parser() -> argparse.ArgumentParser:
     def common(sub: argparse.ArgumentParser, default_mode: str) -> None:
         sub.add_argument("--engine", default="python", help="engine to run (default: python)")
         modes = sub.add_mutually_exclusive_group()
-        modes.add_argument("--search", dest="mode", action="store_const", const="search",
-                           help="match anywhere in the string")
-        modes.add_argument("--fullmatch", dest="mode", action="store_const", const="fullmatch",
-                           help="match the whole string")
+        modes.add_argument(
+            "--search",
+            dest="mode",
+            action="store_const",
+            const="search",
+            help="match anywhere in the string",
+        )
+        modes.add_argument(
+            "--fullmatch",
+            dest="mode",
+            action="store_const",
+            const="fullmatch",
+            help="match the whole string",
+        )
         sub.set_defaults(mode=default_mode)
-        sub.add_argument("--timeout", type=float, default=1.0,
-                         help="seconds allowed per string (default: 1)")
+        sub.add_argument(
+            "--timeout", type=float, default=1.0, help="seconds allowed per string (default: 1)"
+        )
         sub.add_argument("--json", action="store_true", help="print JSON")
 
     sub = commands.add_parser("check", help="does the pattern match what it should?")
     sub.add_argument("pattern")
-    sub.add_argument("-m", "--match", action="append", default=[], metavar="TEXT",
-                     help="a string the pattern should match (repeatable)")
-    sub.add_argument("-r", "--reject", action="append", default=[], metavar="TEXT",
-                     help="a string the pattern should reject (repeatable)")
-    sub.add_argument("--examples", metavar="FILE",
-                     help='JSON file: {"match": [...], "reject": [...]}')
+    sub.add_argument(
+        "-m",
+        "--match",
+        action="append",
+        default=[],
+        metavar="TEXT",
+        help="a string the pattern should match (repeatable)",
+    )
+    sub.add_argument(
+        "-r",
+        "--reject",
+        action="append",
+        default=[],
+        metavar="TEXT",
+        help="a string the pattern should reject (repeatable)",
+    )
+    sub.add_argument(
+        "--examples", metavar="FILE", help='JSON file: {"match": [...], "reject": [...]}'
+    )
     common(sub, "fullmatch")
     sub.set_defaults(run=_check)
 

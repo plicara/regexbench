@@ -58,10 +58,15 @@ class PatternError(ValueError):
 
 @dataclass(frozen=True)
 class Outcome:
-    """One text's result: matched is None when the text ran out of time."""
+    """One text's result.
+
+    matched is None when the text ran out of time, or when the engine raised on
+    it (a text it cannot take, such as a lone surrogate in RE2); error says which.
+    """
 
     matched: bool | None
     seconds: float
+    error: str | None = None
 
 
 # One flushed JSON line per text, so a child killed part way through still shows
@@ -84,9 +89,10 @@ for text in request["texts"]:
     start = time.perf_counter()
     try:
         matched = method(text) is not None
-    except Exception as exc:
-        print(json.dumps({"error": "%s: %s" % (type(exc).__name__, exc)}), flush=True)
-        raise SystemExit(0)
+    except Exception as exc:  # this text only; the pattern compiled
+        error = "%s: %s" % (type(exc).__name__, exc)
+        print(json.dumps([None, time.perf_counter() - start, error]), flush=True)
+        continue
     print(json.dumps([matched, time.perf_counter() - start]), flush=True)
 """
 
@@ -127,7 +133,7 @@ def _batch(module: str, pattern: str, texts: list[str], mode: str, timeout: floa
     except BrokenPipeError:  # pragma: no cover - child died before reading
         pass
 
-    results: list[tuple[bool, float]] = []
+    results: list[tuple[bool | None, float, str | None]] = []
     error: str | None = None
     stuck = False
     # Read to end of output, not just one line per text, so a compile error
@@ -144,7 +150,7 @@ def _batch(module: str, pattern: str, texts: list[str], mode: str, timeout: floa
         if isinstance(message, dict):
             error = message["error"]
             break
-        results.append((message[0], message[1]))
+        results.append((message[0], message[1], message[2] if len(message) > 2 else None))
 
     if process.poll() is None:
         process.kill()
@@ -182,7 +188,7 @@ def run(
     # reported even when there are no texts.
     while True:
         results, stuck = _batch(module, pattern, texts[len(outcomes) :], mode, timeout)
-        outcomes.extend(Outcome(matched, seconds) for matched, seconds in results)
+        outcomes.extend(Outcome(*result) for result in results)
         if not stuck:
             return outcomes
         outcomes.append(Outcome(None, timeout))

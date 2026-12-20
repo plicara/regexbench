@@ -26,7 +26,7 @@ class Difference:
 class Comparison:
     differences: list[Difference]  # the shortest ones, up to the limit asked for
     tried: int
-    timeouts: list[str] = field(default_factory=list)
+    timeouts: list[str] = field(default_factory=list)  # timed out, or the engine raised on it
     found: int = 0  # every difference, including those past the limit
     skipped: int = 0  # non-ASCII strings left out by ascii=True
     mode: str = "fullmatch"
@@ -55,7 +55,7 @@ class Comparison:
                 lines.append(f"  {diff.text!r}  matched by {side} only")
             line = "\n".join(lines)
         if self.timeouts:
-            line += f"\n{len(self.timeouts)} string(s) timed out and were not compared"
+            line += f"\n{len(self.timeouts)} string(s) timed out or errored and were not compared"
         return line
 
 

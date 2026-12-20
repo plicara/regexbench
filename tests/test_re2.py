@@ -1,6 +1,6 @@
 import pytest
 
-from regexbench import PatternError, check, compare, safety
+from regexbench import PatternError, check, compare, run, safety
 
 pytest.importorskip("re2")
 
@@ -27,3 +27,11 @@ def test_a_pattern_re2_cannot_compile_is_a_readable_error():
 
 def test_a_pattern_that_hangs_python_is_linear_in_re2():
     assert safety(r"^(a|aa)+$", engine="re2").ok
+
+
+def test_a_text_re2_cannot_take_fails_alone():
+    outcomes = run("a", ["\ud800", "a"], engine="re2")
+    assert outcomes[0].matched is None and "UnicodeEncodeError" in outcomes[0].error
+    assert outcomes[1].matched is True
+    result = check("a", match=["\ud800", "a"], engine="re2")
+    assert result.summary().splitlines()[1].startswith("'\\ud800' could not be matched")

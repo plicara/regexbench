@@ -104,6 +104,8 @@ def safety(
             pattern, texts, engine=engine, mode=mode, timeout=timeout, stop_at_timeout=True
         )
         for index, outcome in enumerate(outcomes):
+            if outcome.error is not None:  # the engine raised on this text: no timing
+                continue
             if outcome.matched is None and outcome.seconds:  # this one hung
                 history = series[index] + [(length, None)]
                 risk = "exponential" if length <= 256 else "polynomial"

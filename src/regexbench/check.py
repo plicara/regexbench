@@ -14,9 +14,12 @@ __all__ = ["check", "Check", "Failure"]
 class Failure:
     text: str
     expected: bool  # True: should have matched
-    got: bool | None  # None: timed out
+    got: bool | None  # None: timed out, or the engine raised on it
+    error: str | None = None  # what the engine raised, if it did
 
     def describe(self) -> str:
+        if self.error is not None:
+            return f"{self.text!r} could not be matched: {self.error}"
         if self.got is None:
             return f"{self.text!r} timed out"
         if self.expected:
@@ -64,7 +67,7 @@ def check(
     except PatternError as exc:
         raise PatternError(f"pattern {pattern!r} in {engine}: {exc}") from exc
     failures = [
-        Failure(text, want, outcome.matched)
+        Failure(text, want, outcome.matched, outcome.error)
         for (text, want), outcome in zip(expected, outcomes, strict=True)
         if outcome.matched is not want
     ]
