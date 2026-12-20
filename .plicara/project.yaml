@@ -1,7 +1,7 @@
 schema_version: 1
 id: regexbench
 name: "regexbench"
-description: "Regex semantic equivalence, correctness, and ReDoS evaluation."
+description: "Check, compare and safety-test regular expressions in real engines."
 kind: tool
 status: maintained
 repository: https://github.com/plicara/regexbench
@@ -12,5 +12,3 @@ artifacts:
     path: src
   - kind: reference
     path: tests
-  - kind: reference
-    path: docs

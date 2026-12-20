@@ -1,6 +1,6 @@
 # regexbench: lab context
 
-Regex semantic equivalence, correctness, and ReDoS evaluation.
+Check, compare and safety-test regular expressions in real engines.
 
 Lifecycle status and artifact locations are authoritative in [project.yaml](project.yaml). The [project README](../README.md) explains usage and the [agent instructions](../AGENTS.md) define scope and constraints. Start with `make setup` and `make check` at the repository root.
 
