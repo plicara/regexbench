@@ -29,6 +29,7 @@ class Comparison:
     timeouts: list[str] = field(default_factory=list)
     found: int = 0  # every difference, including those past the limit
     skipped: int = 0  # non-ASCII strings left out by ascii=True
+    mode: str = "fullmatch"
 
     @property
     def different(self) -> bool:
@@ -37,7 +38,7 @@ class Comparison:
     def summary(self, a: str = "a", b: str = "b") -> str:
         skipped = f", {self.skipped} non-ASCII skipped" if self.skipped else ""
         if not self.differences:
-            line = f"no difference found ({self.tried} strings tried{skipped})"
+            line = f"no difference found ({self.mode}, {self.tried} strings tried{skipped})"
         else:
             count = self.found
             shown = (
@@ -47,7 +48,7 @@ class Comparison:
             )
             lines = [
                 f"different on {count} string{'s' if count != 1 else ''} "
-                f"({self.tried} tried{skipped}{shown}):"
+                f"({self.mode}, {self.tried} tried{skipped}{shown}):"
             ]
             for diff in self.differences:
                 side = a if diff.matched_by == "a" else b
@@ -103,4 +104,4 @@ def compare(
             timeouts.append(text)
         elif x.matched != y.matched:
             differences.append(Difference(text, "a" if x.matched else "b"))
-    return Comparison(differences[:limit], len(texts), timeouts, len(differences), skipped)
+    return Comparison(differences[:limit], len(texts), timeouts, len(differences), skipped, mode)
