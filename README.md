@@ -57,7 +57,7 @@ regexbench compare '\d+' '[0-9]+'
 ```
 
 ```
-different on 7 strings (90 tried, showing the shortest 5):
+different on 7 strings (fullmatch, 90 tried, showing the shortest 5):
   '٣'  matched by \d+ only
   '0٣'  matched by \d+ only
   ...
@@ -67,8 +67,12 @@ different on 7 strings (90 tried, showing the shortest 5):
 
 If they agree on everything it tried, it says so plainly:
 
+```bash
+regexbench compare '[0-9][0-9]*' '[0-9]+'
 ```
-no difference found (73 strings tried)
+
+```
+no difference found (fullmatch, 149 strings tried)
 ```
 
 The same command covers three jobs:
@@ -78,12 +82,13 @@ The same command covers three jobs:
 - **Translation:** you converted a pattern to another regex flavor with some other tool. Does the result do what the original did?
 
 `--limit N` shows up to N differences (default 5); the first line always gives the full count.
+`--search` compares the way `re.search` and most SQL functions work. Use it when that is how the pattern will run: the default whole-string comparison never shows Python's `$` accepting a trailing newline, for example.
 `--examples FILE` adds your own strings to the ones it generates. It takes the same file as check; for compare, `match` and `reject` are both just extra strings to try.
 
 `--ascii` leaves out strings with characters like `٣`, for when your input is plain ASCII. It narrows what is tested; it does not make two patterns the same. The output says how many strings it left out:
 
 ```
-no difference found (73 strings tried, 17 non-ASCII skipped)
+no difference found (fullmatch, 73 strings tried, 17 non-ASCII skipped)
 ```
 
 To make Python treat `\d` and `\w` as ASCII the way RE2 does, put `(?a)` at the very start of the Python pattern instead, before any `^`: `(?a)^\w+$`. RE2 rejects `(?a)`, so add it on the Python side only.
