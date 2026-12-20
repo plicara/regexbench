@@ -26,6 +26,8 @@ It runs the pattern on each one and tells you which came out wrong.
 regexbench check '^\d{3}-\d{4}$' --match 555-1234 --reject 5551234 --reject abc-defg
 ```
 
+`-m` is short for `--match` and `-r` for `--reject`. Repeat them once per string.
+
 ```
 3/3 correct
 ```
@@ -37,7 +39,7 @@ When one fails, it says which string and in which direction:
 '3' was matched but should have been rejected
 ```
 
-The strings can also come from a file: `--examples examples.json`, where the file looks like `{"match": [...], "reject": [...]}`.
+The strings can also come from a file: `--examples examples.json`, where the file looks like `{"match": [...], "reject": [...]}`. A file is also the easy way to pass strings that are awkward to quote in a shell, such as ones with newlines or `|`.
 
 **Use it for:** an agent writes a regex and needs a quick pass or fail against the examples it was given.
 
@@ -53,8 +55,9 @@ regexbench compare '\d+' '[0-9]+'
 ```
 
 ```
-different on 5 strings:
+different on 7 strings (90 tried, showing the shortest 5):
   '٣'  matched by \d+ only
+  '0٣'  matched by \d+ only
   ...
 ```
 
@@ -72,8 +75,16 @@ The same command covers three jobs:
 - **Moving to another engine:** `regexbench compare 'P' 'P' --engine python --engine-b re2`. Will this Python regex behave the same in BigQuery?
 - **Translation:** you converted a pattern to another regex flavor with some other tool. Does the result do what the original did?
 
-`--ascii` skips strings with characters like `٣`, for when those don't matter to you.
+`--limit N` shows up to N differences (default 5); the first line always gives the full count.
 `--examples FILE` adds your own strings to the ones it generates.
+
+`--ascii` leaves out strings with characters like `٣`, for when your input is plain ASCII. It narrows what is tested; it does not make two patterns the same. The output says how many strings it left out:
+
+```
+no difference found (73 strings tried, 17 non-ASCII skipped)
+```
+
+To make Python treat `\d` and `\w` as ASCII the way RE2 does, add `(?a)` to the start of the Python pattern instead.
 
 **Limit:** "no difference found" is not proof. It means none showed up in the strings it tried.
 
@@ -88,7 +99,7 @@ regexbench safety '^(a|aa)+$'
 ```
 
 ```
-exponential: 0.000208s at 16 chars, 0.449s at 32 chars, timed out at 64 chars
+exponential (search): 0.000208s at 16 chars, 0.449s at 32 chars, timed out at 64 chars
 attack: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ... 'aaaaaaaaa!' (65 chars)
 ```
 
@@ -113,6 +124,38 @@ It also depends on the engine: the same pattern can be dangerous in Python and h
 - Exit code `0` means nothing is wrong, `1` means something was found (a wrong string, a difference, a slow pattern), and `2` means the command couldn't run (a pattern that doesn't compile, an engine that isn't installed). They work in scripts and CI.
 - `--search` matches anywhere in the string, like `re.search`. The default for check and compare is the whole string, like `re.fullmatch`.
 - `--timeout` sets the seconds allowed per string (default 1).
+- Counts and timings in the examples here are illustrative; yours will differ with the pattern, the engine and the machine.
+- Quote patterns in single quotes so the shell leaves `\`, `$` and `|` alone. For a string with a newline, use `$'a\n'` in bash, or put it in an `--examples` file.
+
+## JSON output
+
+With `--json`, each command prints one JSON object. The exit codes are the same.
+
+`check`:
+
+```json
+{"ok": false, "mode": "fullmatch", "total": 2, "failures": [{"text": "3", "expected": "reject", "got": "match"}]}
+```
+
+`expected` is `"match"` or `"reject"`, what should have happened. `got` is what did: `"match"`, `"reject"` or `"timeout"`.
+
+`compare`:
+
+```json
+{"different": true, "a": {"pattern": "\\d+", "engine": "python"}, "b": {"pattern": "[0-9]+", "engine": "python"}, "mode": "fullmatch", "found": 7, "tried": 90, "skipped": 0, "differences": [{"text": "٣", "matched_by": "a"}], "timeouts": 0}
+```
+
+`matched_by` is `"a"` or `"b"`, the side that matched the string; the other side didn't. `found` counts every difference; `differences` holds only the shortest ones, up to `--limit`. `skipped` counts strings left out by `--ascii`.
+
+`safety`:
+
+```json
+{"risk": "exponential", "mode": "search", "attack": "aaaa…a!", "timings": [{"length": 16, "seconds": 0.000208}, {"length": 32, "seconds": 0.449}, {"length": 64, "seconds": null}]}
+```
+
+`timings` lists each input length tried and its seconds, with `null` for a timeout. When the risk is `linear`, `attack` is `null` and `timings` is empty, because no attack string slowed it down.
+
+When the command can't run (exit code 2), the output is `{"error": "..."}`.
 
 ## Engines
 
@@ -124,6 +167,13 @@ regexbench engines
 | --- | --- | --- |
 | `python` | Python's built-in `re` | included |
 | `re2` | Google RE2, the engine behind BigQuery, DuckDB, Go and ClickHouse | `pip install 'regexbench[re2]'` |
+
+Things that often differ between them:
+
+- RE2's `\d` and `\w` are ASCII only; Python's match other scripts' digits and letters too.
+- Python's `$` also matches just before a trailing newline; RE2's doesn't.
+- RE2 has no backreferences (`\1`) or lookarounds; it rejects those patterns, and regexbench exits with code 2.
+- Many SQL functions search rather than match the whole string: BigQuery's `REGEXP_CONTAINS` is a search, so compare with `--search` for it.
 
 regexbench doesn't translate patterns between flavors.
 Tools already do that, among them [regex-translator](https://www.npmjs.com/package/regex-translator), [php-regex/regex-transpiler](https://packagist.org/packages/php-regex/regex-transpiler), [oniguruma-to-es](https://www.npmjs.com/package/oniguruma-to-es) and [Pomsky](https://pomsky-lang.org/).
@@ -153,6 +203,8 @@ Give the agent these rules:
 - After changing an existing regex, run `regexbench compare OLD NEW --json`. If it reports differences, decide whether each one is intended, and say so.
 - Before a regex runs on input from users, run `regexbench safety PATTERN --json`. Treat `polynomial` or `exponential` as a bug unless the input size is bounded.
 - When a regex moves to another system, compare it in both engines with `--engine` and `--engine-b`.
+- If the exit code is 2, the command didn't run: read the error. Usually the pattern doesn't compile in that engine, so fix the pattern; if the engine isn't installed, install it or say you couldn't check.
+- "No difference found" and "linear" mean nothing turned up, not that the pattern is proven right. Say that when you report them.
 
 ## How it works
 

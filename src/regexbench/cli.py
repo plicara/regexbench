@@ -38,6 +38,7 @@ def _check(args: argparse.Namespace) -> tuple[bool, dict, str]:
     )
     data = {
         "ok": result.ok,
+        "mode": args.mode,
         "total": result.total,
         "failures": [
             {
@@ -59,7 +60,12 @@ def _compare(args: argparse.Namespace) -> tuple[bool, dict, str]:
     )
     data = {
         "different": result.different,
+        "a": {"pattern": args.a, "engine": args.engine},
+        "b": {"pattern": args.b, "engine": args.engine_b or args.engine},
+        "mode": args.mode,
+        "found": result.found,
         "tried": result.tried,
+        "skipped": result.skipped,
         "differences": [asdict(d) for d in result.differences],
         "timeouts": len(result.timeouts),
     }
@@ -74,6 +80,7 @@ def _safety(args: argparse.Namespace) -> tuple[bool, dict, str]:
     result = safety(args.pattern, engine=args.engine, mode=args.mode, timeout=args.timeout)
     data = {
         "risk": result.risk,
+        "mode": result.mode,
         "attack": result.attack,
         "timings": [{"length": n, "seconds": s} for n, s in result.timings],
     }
@@ -160,7 +167,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"error: {message}", file=sys.stderr)
         return 2
-    print(json.dumps(data, ensure_ascii=False) if args.json else text)
+    try:
+        print(json.dumps(data, ensure_ascii=False) if args.json else text)
+    except BrokenPipeError:  # output piped into something that exited early
+        sys.stderr.close()
     return 0 if ok else 1
 
 

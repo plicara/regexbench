@@ -24,20 +24,31 @@ class Difference:
 
 @dataclass(frozen=True)
 class Comparison:
-    differences: list[Difference]
+    differences: list[Difference]  # the shortest ones, up to the limit asked for
     tried: int
     timeouts: list[str] = field(default_factory=list)
+    found: int = 0  # every difference, including those past the limit
+    skipped: int = 0  # non-ASCII strings left out by ascii=True
 
     @property
     def different(self) -> bool:
         return bool(self.differences)
 
     def summary(self, a: str = "a", b: str = "b") -> str:
+        skipped = f", {self.skipped} non-ASCII skipped" if self.skipped else ""
         if not self.differences:
-            line = f"no difference found ({self.tried} strings tried)"
+            line = f"no difference found ({self.tried} strings tried{skipped})"
         else:
-            count = len(self.differences)
-            lines = [f"different on {count} string{'s' if count != 1 else ''}:"]
+            count = self.found
+            shown = (
+                f", showing the shortest {len(self.differences)}"
+                if count > len(self.differences)
+                else ""
+            )
+            lines = [
+                f"different on {count} string{'s' if count != 1 else ''} "
+                f"({self.tried} tried{skipped}{shown}):"
+            ]
             for diff in self.differences:
                 side = a if diff.matched_by == "a" else b
                 lines.append(f"  {diff.text!r}  matched by {side} only")
@@ -71,7 +82,11 @@ def compare(
     >>> compare(r"a+", r"a*").differences[0]
     Difference(text='', matched_by='b')
     """
-    texts = probes([a, b], examples, ascii=ascii)
+    texts = probes([a, b], examples)
+    skipped = 0
+    if ascii:
+        kept = [text for text in texts if text.isascii()]
+        skipped, texts = len(texts) - len(kept), kept
     sides = []
     for name, pattern, side_engine in (("a", a, engine), ("b", b, engine_b or engine)):
         try:
@@ -87,4 +102,4 @@ def compare(
             timeouts.append(text)
         elif x.matched != y.matched:
             differences.append(Difference(text, "a" if x.matched else "b"))
-    return Comparison(differences[:limit], len(texts), timeouts)
+    return Comparison(differences[:limit], len(texts), timeouts, len(differences), skipped)
