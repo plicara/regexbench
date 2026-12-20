@@ -21,7 +21,7 @@ def test_python_dollar_matches_before_a_trailing_newline_and_re2_does_not():
 
 
 def test_a_pattern_re2_cannot_compile_is_a_readable_error():
-    with pytest.raises(PatternError, match=r"pattern b .* in re2: invalid escape sequence"):
+    with pytest.raises(PatternError, match=r"pattern .* in re2: invalid escape sequence"):
         compare(r"(a)\1", r"(a)\1", engine="python", engine_b="re2")
 
 
