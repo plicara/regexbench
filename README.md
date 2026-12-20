@@ -125,6 +125,21 @@ regexbench engines
 | `python` | Python's built-in `re` | included |
 | `re2` | Google RE2, the engine behind BigQuery, DuckDB, Go and ClickHouse | `pip install 'regexbench[re2]'` |
 
+For example, the same pattern in Python and in RE2:
+
+```bash
+regexbench compare '\w+' '\w+' --engine python --engine-b re2
+```
+
+```
+different on 5 strings:
+  'É'  matched by python only
+  ...
+```
+
+RE2's `\w` and `\d` are ASCII only, and so is BigQuery's. Python's `$` also matches just before a trailing newline, and RE2's doesn't.
+A pattern RE2 can't run at all, such as one with a backreference like `(a)\1`, is reported as an error with RE2's own message.
+
 regexbench doesn't translate patterns between flavors.
 Tools already do that, among them [regex-translator](https://www.npmjs.com/package/regex-translator), [php-regex/regex-transpiler](https://packagist.org/packages/php-regex/regex-transpiler), [oniguruma-to-es](https://www.npmjs.com/package/oniguruma-to-es) and [Pomsky](https://pomsky-lang.org/).
 Use one of them, then use `compare` to check the result behaves like the original.

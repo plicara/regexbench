@@ -74,7 +74,10 @@ try:
     engine = importlib.import_module(request["module"])
     method = getattr(engine.compile(request["pattern"]), request["mode"])
 except Exception as exc:
-    print(json.dumps({"error": str(exc) or type(exc).__name__}), flush=True)
+    detail = exc.args[0] if exc.args else ""
+    if isinstance(detail, bytes):  # RE2's binding reports bytes
+        detail = detail.decode("utf-8", "replace")
+    print(json.dumps({"error": str(detail) or type(exc).__name__}), flush=True)
     raise SystemExit(0)
 
 for text in request["texts"]:

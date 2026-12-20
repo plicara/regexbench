@@ -15,7 +15,7 @@ The old engine needed a fix for every construct `re` supports, and every audit f
 - `check`: run a pattern on strings it should match and strings it should reject, and name the ones that came out wrong.
 - `compare`: find the shortest strings on which two patterns, or one pattern in two engines, disagree. It reports "no difference found" rather than "equivalent".
 - `safety`: time a pattern on growing attack strings and report linear, polynomial or exponential growth, with the attack string. It catches `^(a|aa)+$`, which 0.4's screen reported as safe.
-- Engines: any module with `re`'s API runs through one child-process runner. `python` is built in; `re2` is registered for when its binding is installed.
+- Engines: any module with `re`'s API runs through one child-process runner. `python` is built in, and `pip install 'regexbench[re2]'` adds Google RE2, the engine behind BigQuery and DuckDB.
 - `regexbench engines` lists the engines and whether each is installed.
 - `--json` on every command, and exit codes 0, 1 and 2 for nothing found, something found, and could not run.
 
