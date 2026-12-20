@@ -1,13 +1,13 @@
 [project]
 name = "regexbench"
-version = "0.4.1"
-description = "Evaluate generated regular expressions: semantic equivalence, correctness, and ReDoS safety."
+version = "0.5.0"
+description = "Check, compare and safety-test regular expressions by running real regex engines."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Plicara Labs" }]
-keywords = ["regex", "evaluation", "benchmark", "redos", "llm", "automata"]
+keywords = ["regex", "testing", "redos", "re2", "agents", "portability"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
@@ -35,7 +35,6 @@ regexbench = "regexbench.cli:main"
 Homepage = "https://github.com/plicara/regexbench"
 Repository = "https://github.com/plicara/regexbench"
 Issues = "https://github.com/plicara/regexbench/issues"
-Documentation = "https://github.com/plicara/regexbench/blob/main/docs/benchmarks.md"
 Changelog = "https://github.com/plicara/regexbench/blob/main/CHANGELOG.md"
 
 [build-system]
@@ -48,11 +47,10 @@ build-backend = "hatchling.build"
 packages = ["src/regexbench"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "docs", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE"]
+include = ["src", "tests", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE"]
 
 [tool.pytest.ini_options]
-# Collect the package too, so the README-facing examples in docstrings are
-# executed. A doctest that drifts from the code is documentation that lies.
+# Collect the package too, so the examples in docstrings run as tests.
 testpaths = ["tests", "src"]
 addopts = "--strict-markers --doctest-modules"
 

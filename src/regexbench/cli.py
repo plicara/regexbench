@@ -1,272 +1,168 @@
-"""Command line interface."""
+"""Command line: check, compare, safety and engines.
+
+Exit codes: 0 when nothing is wrong, 1 when something was found (a failed
+string, a difference, a slow pattern), 2 when the command could not run (a
+pattern that does not compile, an engine that is not installed).
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 from . import __version__
-from .agreement import crosscheck
-from .correctness import check
-from .datasets import (
-    load_deep_regex,
-    load_linguafranca,
-    load_regexeval,
-    load_tasks,
-    task_from_dict,
-)
-from .equivalence import equivalent
-from .harness import run as run_suite
-from .safety import screen
-from .types import Agreement, Dialect, Semantics, Task, Verdict
-
-_LOADERS = ("regexeval", "deep-regex", "tasks")
+from .check import check
+from .compare import compare
+from .engines import ENGINES, EngineUnavailable, PatternError, resolve
+from .safety import safety
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _examples(path: str | None) -> tuple[list[str], list[str]]:
+    if path is None:
+        return [], []
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    match, reject = data.get("match", []), data.get("reject", [])
+    if not all(isinstance(text, str) for text in match + reject):
+        raise ValueError(f"{path}: 'match' and 'reject' must be lists of strings")
+    return match, reject
+
+
+def _check(args: argparse.Namespace) -> tuple[bool, dict, str]:
+    match, reject = _examples(args.examples)
+    result = check(
+        args.pattern, args.match + match, args.reject + reject,
+        engine=args.engine, mode=args.mode, timeout=args.timeout,
+    )
+    data = {
+        "ok": result.ok,
+        "total": result.total,
+        "failures": [
+            {
+                "text": f.text,
+                "expected": "match" if f.expected else "reject",
+                "got": "timeout" if f.got is None else "match" if f.got else "reject",
+            }
+            for f in result.failures
+        ],
+    }
+    return result.ok, data, result.summary()
+
+
+def _compare(args: argparse.Namespace) -> tuple[bool, dict, str]:
+    match, reject = _examples(args.examples)
+    result = compare(
+        args.a, args.b, engine=args.engine, engine_b=args.engine_b, mode=args.mode,
+        examples=match + reject, ascii=args.ascii, timeout=args.timeout, limit=args.limit,
+    )
+    data = {
+        "different": result.different,
+        "tried": result.tried,
+        "differences": [asdict(d) for d in result.differences],
+        "timeouts": len(result.timeouts),
+    }
+    if args.a == args.b:
+        labels = (args.engine, args.engine_b or args.engine)
+    else:
+        labels = (args.a, args.b)
+    return not result.different, data, result.summary(*labels)
+
+
+def _safety(args: argparse.Namespace) -> tuple[bool, dict, str]:
+    result = safety(args.pattern, engine=args.engine, mode=args.mode, timeout=args.timeout)
+    data = {
+        "risk": result.risk,
+        "attack": result.attack,
+        "timings": [{"length": n, "seconds": s} for n, s in result.timings],
+    }
+    return result.ok, data, result.summary()
+
+
+def _engines(args: argparse.Namespace) -> tuple[bool, dict, str]:
+    rows = []
+    for engine in ENGINES.values():
+        try:
+            resolve(engine.name)
+            installed = True
+        except EngineUnavailable:
+            installed = False
+        rows.append({**asdict(engine), "installed": installed})
+    lines = [
+        f"{row['name']:8} {'installed' if row['installed'] else row['install']:34} "
+        f"{row['description']}"
+        for row in rows
+    ]
+    return True, {"engines": rows}, "\n".join(lines)
+
+
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="regexbench",
-        description="Evaluate generated regular expressions.",
+        description="Check, compare and safety-test regular expressions in real engines.",
     )
     parser.add_argument("--version", action="version", version=f"regexbench {__version__}")
-    sub = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
 
-    eq = sub.add_parser("eq", help="are two patterns the same language?")
-    eq.add_argument("left")
-    eq.add_argument("right")
-    eq.add_argument("--search", action="store_true", help="compare as re.search, not fullmatch")
-    eq.add_argument("--brics", action="store_true", help="read dk.brics syntax (& and ~)")
+    def common(sub: argparse.ArgumentParser, default_mode: str) -> None:
+        sub.add_argument("--engine", default="python", help="engine to run (default: python)")
+        modes = sub.add_mutually_exclusive_group()
+        modes.add_argument("--search", dest="mode", action="store_const", const="search",
+                           help="match anywhere in the string")
+        modes.add_argument("--fullmatch", dest="mode", action="store_const", const="fullmatch",
+                           help="match the whole string")
+        sub.set_defaults(mode=default_mode)
+        sub.add_argument("--timeout", type=float, default=1.0,
+                         help="seconds allowed per string (default: 1)")
+        sub.add_argument("--json", action="store_true", help="print JSON")
 
-    safe = sub.add_parser("safety", help="screen a pattern for ReDoS")
-    safe.add_argument("pattern")
-    safe.add_argument("--no-empirical", action="store_true", help="structural analysis only")
+    sub = commands.add_parser("check", help="does the pattern match what it should?")
+    sub.add_argument("pattern")
+    sub.add_argument("-m", "--match", action="append", default=[], metavar="TEXT",
+                     help="a string the pattern should match (repeatable)")
+    sub.add_argument("-r", "--reject", action="append", default=[], metavar="TEXT",
+                     help="a string the pattern should reject (repeatable)")
+    sub.add_argument("--examples", metavar="FILE",
+                     help='JSON file: {"match": [...], "reject": [...]}')
+    common(sub, "fullmatch")
+    sub.set_defaults(run=_check)
 
-    single = sub.add_parser("check", help="score a pattern against a task file")
-    single.add_argument("pattern")
-    single.add_argument("task", help="JSON file with positives/negatives/reference")
+    sub = commands.add_parser("compare", help="do two patterns behave differently?")
+    sub.add_argument("a")
+    sub.add_argument("b")
+    sub.add_argument("--engine-b", help="engine for the second pattern (default: same as --engine)")
+    sub.add_argument("--examples", metavar="FILE", help="JSON file of extra strings to try")
+    sub.add_argument("--ascii", action="store_true", help="skip non-ASCII strings")
+    sub.add_argument("--limit", type=int, default=5, help="differences to show (default: 5)")
+    common(sub, "fullmatch")
+    sub.set_defaults(run=_compare)
 
-    batch = sub.add_parser("run", help="score predictions across a whole dataset")
-    batch.add_argument("dataset", choices=_LOADERS, help="which loader to use")
-    batch.add_argument("path", help="dataset file, or directory for deep-regex")
-    batch.add_argument(
-        "--predictions",
-        help="JSON mapping task name -> pattern (or list of patterns), or a JSON array "
-        "aligned with the tasks",
-    )
-    batch.add_argument(
-        "--use-reference",
-        action="store_true",
-        help="score each task's own reference — a sanity check that the corpus, its "
-        "dialect and its match semantics all load correctly",
-    )
-    batch.add_argument("--name", default="", help="label for the report")
-    batch.add_argument("--k", type=int, nargs="+", default=[1], help="k values to report")
-    batch.add_argument("--limit", type=int, help="score only the first N tasks")
-    batch.add_argument("--workers", type=int, default=1, help="tasks to score concurrently")
-    batch.add_argument("--timeout", type=float, default=1.0, help="seconds per match")
-    batch.add_argument("--prompt", default="raw", help="regexeval only: raw or refined")
-    batch.add_argument("--json", dest="as_json", help="also write the summary here as JSON")
-    batch.add_argument("--quiet", action="store_true", help="no progress on stderr")
+    sub = commands.add_parser("safety", help="can the pattern hang?")
+    sub.add_argument("pattern")
+    common(sub, "search")
+    sub.set_defaults(run=_safety)
 
-    cross = sub.add_parser(
-        "crosscheck",
-        help="check this engine against `re` over a file of patterns",
-        description="Compare each pattern's automaton to what `re` matches, string "
-        "by string. Reads JSON-lines LinguaFranca corpora and plain text files, one "
-        "pattern per line. Exits non-zero if anything disagrees.",
-    )
-    cross.add_argument("path", help="corpus file, or - for stdin")
-    cross.add_argument("--search", action="store_true", help="compare as re.search")
-    cross.add_argument("--registry", help="LinguaFranca only: keep patterns used by e.g. pypi")
-    cross.add_argument("--limit", type=int, help="stop after N patterns")
-    cross.add_argument("--longest", type=int, default=3, help="longest string to compare")
-    cross.add_argument("--quiet", action="store_true", help="no progress on stderr")
-
+    sub = commands.add_parser("engines", help="list engines and whether they are installed")
+    sub.add_argument("--json", action="store_true", help="print JSON")
+    sub.set_defaults(run=_engines)
     return parser
 
 
-def _load_dataset(args: argparse.Namespace) -> list[Task]:
-    if args.dataset == "regexeval":
-        return load_regexeval(args.path, prompt=args.prompt)
-    if args.dataset == "deep-regex":
-        return load_deep_regex(args.path)
-    return load_tasks(args.path)
-
-
-def _load_predictions(path: str):
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(payload, (dict, list)):
-        raise ValueError(f"{path}: expected a JSON object or array of predictions")
-    return payload
-
-
-def _run(args: argparse.Namespace) -> int:
-    tasks = _load_dataset(args)
-    if args.limit is not None:
-        tasks = tasks[: args.limit]
-
-    if args.use_reference:
-        missing = [task.name for task in tasks if task.reference is None]
-        if missing:
-            print(
-                f"--use-reference needs every task to have one; {len(missing)} do not",
-                file=sys.stderr,
-            )
-            return 2
-        predictions: object = [task.reference for task in tasks]
-    elif args.predictions:
-        predictions = _load_predictions(args.predictions)
-        if args.limit is not None and isinstance(predictions, dict):
-            # --limit asks for a subset, so predictions for the tasks it cut
-            # are expected rather than a mismatch. Without this, the harness's
-            # unknown-name check makes --limit unusable with a full
-            # predictions file — which is exactly when you want it.
-            wanted = {task.name for task in tasks}
-            predictions = {
-                name: value for name, value in predictions.items() if name in wanted
-            }
-    else:
-        print("one of --predictions or --use-reference is required", file=sys.stderr)
-        return 2
-
-    def progress(done: int, total: int) -> None:
-        if not args.quiet and (done % 25 == 0 or done == total):
-            print(f"\r  scored {done}/{total}", end="", file=sys.stderr, flush=True)
-
-    report = run_suite(
-        tasks,
-        predictions,  # type: ignore[arg-type]
-        name=args.name,
-        timeout=args.timeout,
-        workers=args.workers,
-        progress=progress,
-    )
-    if not args.quiet:
-        print(file=sys.stderr)
-
-    print(report.table(ks=args.k))
-    if args.as_json:
-        Path(args.as_json).write_text(
-            json.dumps(report.summary(ks=args.k), indent=2), encoding="utf-8"
-        )
-    return 0
-
-
-def _eq(args: argparse.Namespace) -> int:
-    result = equivalent(
-        args.left,
-        args.right,
-        semantics=Semantics.SEARCH if args.search else Semantics.FULLMATCH,
-        dialect=Dialect.BRICS if args.brics else Dialect.PYTHON,
-    )
-    print(result.verdict.value)
-    if result.witness is not None:
-        print(f"  witness: {result.witness!r}")
-    if result.reason:
-        print(f"  {result.reason}")
-    return 0 if result.verdict is Verdict.EQUIVALENT else 1
-
-
-def _safety(args: argparse.Namespace) -> int:
-    result = screen(args.pattern, empirical=not args.no_empirical)
-    print(result.risk.value)
-    if result.reason:
-        print(f"  {result.reason}")
-    if result.witness:
-        print(f"  witness: {result.witness!r}")
-    return 1 if result.risk.is_vulnerable else 0
-
-
-def _check(args: argparse.Namespace) -> int:
-    payload = json.loads(Path(args.task).read_text(encoding="utf-8"))
-    task = task_from_dict(payload, where=args.task)
-    result = check(args.pattern, task)
-    print(f"{result.passed}/{result.total} ({result.accuracy:.0%})")
-    if result.error:
-        print(f"  error: {result.error}", file=sys.stderr)
-    for text in result.false_negatives:
-        print(f"  should match but does not: {text!r}")
-    for text in result.false_positives:
-        print(f"  should not match but does: {text!r}")
-    return 0 if result.perfect else 1
-
-
-def _read_patterns(args: argparse.Namespace) -> list[str]:
-    """Patterns from a LinguaFranca corpus, or one per line from a text file.
-
-    Which one is decided by the first non-empty line, so a corpus with a
-    corrupt line partway through fails loudly instead of quietly falling back
-    to reading its JSON as literal patterns.
-    """
-    if args.path == "-":
-        lines = sys.stdin.read().splitlines()
-    else:
-        lines = Path(args.path).read_text(encoding="utf-8").splitlines()
-        if _is_json_object(next((line for line in lines if line.strip()), "")):
-            return load_linguafranca(args.path, registry=args.registry, limit=args.limit)
-
-    patterns = [line for line in lines if line.strip()]
-    return patterns[: args.limit] if args.limit else patterns
-
-
-def _is_json_object(line: str) -> bool:
-    try:
-        return isinstance(json.loads(line), dict)
-    except ValueError:
-        return False
-
-
-def _crosscheck(args: argparse.Namespace) -> int:
-    semantics = Semantics.SEARCH if args.search else Semantics.FULLMATCH
-    patterns = _read_patterns(args)
-
-    agreed = compared = 0
-    unchecked: dict[str, int] = {}
-    disagreements: list[tuple[str, str]] = []
-
-    for index, pattern in enumerate(patterns, start=1):
-        if not args.quiet and index % 2000 == 0:
-            print(f"  {index}/{len(patterns)}", file=sys.stderr, flush=True)
-        result = crosscheck(pattern, semantics=semantics, longest=args.longest)
-        if result.agreement is Agreement.AGREES:
-            agreed += 1
-            compared += result.compared
-        elif result.agreement is Agreement.DISAGREES:
-            disagreements.append((pattern, result.reason))
-        else:
-            reason = result.reason.split(" at position")[0]
-            unchecked[reason] = unchecked.get(reason, 0) + 1
-
-    total_unchecked = sum(unchecked.values())
-    print(f"patterns          : {len(patterns)}")
-    print(f"crosschecked      : {agreed + len(disagreements)}")
-    print(f"strings compared  : {compared}")
-    print(f"unchecked         : {total_unchecked}")
-    print(f"DISAGREEMENTS     : {len(disagreements)}")
-    for pattern, reason in disagreements[:20]:
-        print(f"    {pattern[:60]!r}: {reason}")
-    if unchecked and not args.quiet:
-        print("\nwhy patterns went unchecked:")
-        for reason, count in sorted(unchecked.items(), key=lambda kv: -kv[1])[:12]:
-            print(f"  {count:7}  {reason[:64]}")
-    return 1 if disagreements else 0
-
-
-_COMMANDS = {
-    "eq": _eq,
-    "safety": _safety,
-    "check": _check,
-    "run": _run,
-    "crosscheck": _crosscheck,
-}
-
-
 def main(argv: list[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
-    return _COMMANDS[args.command](args)
+    args = _parser().parse_args(argv)
+    try:
+        ok, data, text = args.run(args)
+    except (PatternError, EngineUnavailable, ValueError, OSError) as exc:
+        message = str(exc)
+        if args.json:
+            print(json.dumps({"error": message}))
+        else:
+            print(f"error: {message}", file=sys.stderr)
+        return 2
+    print(json.dumps(data, ensure_ascii=False) if args.json else text)
+    return 0 if ok else 1
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

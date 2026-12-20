@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from .engines import DEFAULT_TIMEOUT, run
+from .engines import DEFAULT_TIMEOUT, PatternError, run
 from .probes import probes
 
 __all__ = ["compare", "Comparison", "Difference"]
@@ -72,8 +72,13 @@ def compare(
     Difference(text='', matched_by='b')
     """
     texts = probes([a, b], examples, ascii=ascii)
-    left = run(a, texts, engine=engine, mode=mode, timeout=timeout)
-    right = run(b, texts, engine=engine_b or engine, mode=mode, timeout=timeout)
+    sides = []
+    for name, pattern, side_engine in (("a", a, engine), ("b", b, engine_b or engine)):
+        try:
+            sides.append(run(pattern, texts, engine=side_engine, mode=mode, timeout=timeout))
+        except PatternError as exc:
+            raise PatternError(f"pattern {name} ({pattern!r}) in {side_engine}: {exc}") from exc
+    left, right = sides
 
     differences: list[Difference] = []
     timeouts: list[str] = []
