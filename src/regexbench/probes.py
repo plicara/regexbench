@@ -201,6 +201,12 @@ def pumps(pattern: str) -> list[tuple[str, str]]:
     return list(dict.fromkeys(walker.pumps))
 
 
+def _interleave(lists: list[list[str]]) -> list[str]:
+    """The first item of each list, then the second of each, and so on."""
+    longest = max((len(items) for items in lists), default=0)
+    return [items[i] for i in range(longest) for items in lists if i < len(items)]
+
+
 def _near_misses(seed: str, swaps: list[str]) -> list[str]:
     out = [seed + "\n", "\n" + seed, seed + "x", "x" + seed, seed.swapcase()]
     for index in range(min(len(seed), 12)):
@@ -214,26 +220,33 @@ def probes(
     patterns: Iterable[str], examples: Iterable[str] = (), *, ascii: bool = False
 ) -> list[str]:
     """Members and near misses of every pattern, plus the examples, shortest first."""
-    seeds: list[str] = [""]
+    examples = list(examples)
+    per_pattern: list[list[str]] = []
     swaps: list[str] = []
     for pattern in patterns:
         tree = _parse(pattern)
         if tree is None:
             continue
         walker = _Walker()
-        seeds += walker.sequence(tree)
-        swaps += walker.outside
+        members = walker.sequence(tree)
         if tree.state.flags & _c.SRE_FLAG_IGNORECASE:
-            seeds += [seed.swapcase() for seed in seeds]
-    seeds += list(examples)
+            members += [member.swapcase() for member in members]
+        per_pattern.append(members)
+        swaps += walker.outside
     swaps = list(dict.fromkeys(swaps[:6] + ["\u0663", "\u00e9", "!", "a", "0"]))
 
-    kept = list(dict.fromkeys(seeds))
-    extra = sorted(
-        {miss for seed in kept[:60] for miss in _near_misses(seed, swaps)} - set(kept),
-        key=lambda s: (len(s), s),
-    )
-    result = sorted(set(kept + extra[: max(0, _MAX_PROBES - len(kept))]), key=lambda s: (len(s), s))
+    # Examples first, then the patterns' members taken in turn, so that with two
+    # patterns both get mutated, not just the first one's.
+    seeds = list(dict.fromkeys(["", *examples, *_interleave(per_pattern)]))
+    kept = set(seeds)
+    # Each seed's near misses in turn, so the budget is shared between seeds and
+    # each keeps its first edits (a trailing newline, a leading one, ...) rather
+    # than the cap dropping every longer string.
+    misses = [
+        [miss for miss in _near_misses(seed, swaps) if miss not in kept] for seed in seeds[:60]
+    ]
+    extra = list(dict.fromkeys(_interleave(misses)))[: max(0, _MAX_PROBES - len(kept))]
+    result = sorted(kept | set(extra), key=lambda s: (len(s), s))
     if ascii:
         result = [text for text in result if text.isascii()]
     return result

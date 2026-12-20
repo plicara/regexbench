@@ -19,11 +19,18 @@ from .compare import compare
 from .engines import ENGINES, EngineUnavailable, PatternError, resolve
 from .safety import safety
 
+_SHAPE = '{"match": [...], "reject": [...]}'
+
 
 def _examples(path: str | None) -> tuple[list[str], list[str]]:
     if path is None:
         return [], []
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path} is not JSON like {_SHAPE}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must hold a JSON object like {_SHAPE}")
     match, reject = data.get("match", []), data.get("reject", [])
     if not all(isinstance(text, str) for text in match + reject):
         raise ValueError(f"{path}: 'match' and 'reject' must be lists of strings")

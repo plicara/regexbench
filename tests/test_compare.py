@@ -90,3 +90,10 @@ def test_every_difference_on_real_world_patterns_is_confirmed_by_re():
             assert diff.matched_by == ("a" if matched_a else "b")
             checked += 1
     assert checked > 100
+
+
+def test_a_trailing_newline_difference_survives_the_probe_budget():
+    # Two long patterns used to fill the budget with short edits, dropping seed + "\n".
+    a, b = r"^\w+@\w+\.com$", r"^[A-Za-z0-9_]+@[A-Za-z0-9_]+\.com\Z"
+    result = compare(a, b, mode="search", ascii=True)
+    assert any(d.text.endswith("\n") and d.matched_by == "a" for d in result.differences)

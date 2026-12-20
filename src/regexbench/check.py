@@ -28,6 +28,7 @@ class Failure:
 class Check:
     total: int
     failures: list[Failure]
+    mode: str = "fullmatch"
 
     @property
     def ok(self) -> bool:
@@ -35,7 +36,9 @@ class Check:
 
     def summary(self) -> str:
         passed = self.total - len(self.failures)
-        return "\n".join([f"{passed}/{self.total} correct"] + [f.describe() for f in self.failures])
+        return "\n".join(
+            [f"{passed}/{self.total} correct ({self.mode})"] + [f.describe() for f in self.failures]
+        )
 
 
 def check(
@@ -65,4 +68,4 @@ def check(
         for (text, want), outcome in zip(expected, outcomes, strict=True)
         if outcome.matched is not want
     ]
-    return Check(len(expected), failures)
+    return Check(len(expected), failures, mode)

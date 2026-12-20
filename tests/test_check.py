@@ -4,14 +4,14 @@ from regexbench import check
 def test_every_string_right_passes():
     result = check(r"^\d{3}-\d{4}$", match=["555-1234"], reject=["5551234", "abc-defg"])
     assert result.ok
-    assert result.summary() == "3/3 correct"
+    assert result.summary() == "3/3 correct (fullmatch)"
 
 
 def test_a_wrong_string_is_named_with_its_direction():
     result = check(r"\d+", match=["12", "x"], reject=["3"])
     assert not result.ok
     lines = result.summary().splitlines()
-    assert lines[0] == "1/3 correct"
+    assert lines[0] == "1/3 correct (fullmatch)"
     assert "'x' was rejected but should have matched" in lines
     assert "'3' was matched but should have been rejected" in lines
 

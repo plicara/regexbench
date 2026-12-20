@@ -28,18 +28,20 @@ regexbench check '^\d{3}-\d{4}$' --match 555-1234 --reject 5551234 --reject abc-
 
 `-m` is short for `--match` and `-r` for `--reject`. Repeat them once per string.
 
+By default the pattern must match the whole string, like `re.fullmatch`, so `^` and `$` are optional. Add `--search` if your code uses `re.search` or `re.match`: some bugs only show up then, such as Python's `$` accepting a trailing newline.
+
 ```
-3/3 correct
+3/3 correct (fullmatch)
 ```
 
 When one fails, it says which string and in which direction:
 
 ```
-1/2 correct
+1/2 correct (fullmatch)
 '3' was matched but should have been rejected
 ```
 
-The strings can also come from a file: `--examples examples.json`, where the file looks like `{"match": [...], "reject": [...]}`. A file is also the easy way to pass strings that are awkward to quote in a shell, such as ones with newlines or `|`.
+The strings can also come from a file: `--examples examples.json`, where the file looks like `{"match": [...], "reject": [...]}`. A file is also the easy way to pass strings that are awkward to type in a shell, such as ones with newlines, `|` or non-ASCII characters.
 
 **Use it for:** an agent writes a regex and needs a quick pass or fail against the examples it was given.
 
@@ -61,7 +63,7 @@ different on 7 strings (90 tried, showing the shortest 5):
   ...
 ```
 
-`٣` is the Arabic-Indic digit three. Python's `\d` matches it and `[0-9]` doesn't.
+`٣` is the Arabic-Indic digit three. Python's `\d` matches it and `[0-9]` doesn't. It stands for every digit outside ASCII, such as fullwidth `１` from Japanese and Chinese keyboards: regexbench tries one such character per class, not all of them.
 
 If they agree on everything it tried, it says so plainly:
 
@@ -76,7 +78,7 @@ The same command covers three jobs:
 - **Translation:** you converted a pattern to another regex flavor with some other tool. Does the result do what the original did?
 
 `--limit N` shows up to N differences (default 5); the first line always gives the full count.
-`--examples FILE` adds your own strings to the ones it generates.
+`--examples FILE` adds your own strings to the ones it generates. It takes the same file as check; for compare, `match` and `reject` are both just extra strings to try.
 
 `--ascii` leaves out strings with characters like `٣`, for when your input is plain ASCII. It narrows what is tested; it does not make two patterns the same. The output says how many strings it left out:
 
@@ -84,7 +86,7 @@ The same command covers three jobs:
 no difference found (73 strings tried, 17 non-ASCII skipped)
 ```
 
-To make Python treat `\d` and `\w` as ASCII the way RE2 does, add `(?a)` to the start of the Python pattern instead.
+To make Python treat `\d` and `\w` as ASCII the way RE2 does, put `(?a)` at the very start of the Python pattern instead, before any `^`: `(?a)^\w+$`. RE2 rejects `(?a)`, so add it on the Python side only.
 
 **Limit:** "no difference found" is not proof. It means none showed up in the strings it tried.
 
@@ -174,6 +176,7 @@ Things that often differ between them:
 - Python's `$` also matches just before a trailing newline; RE2's doesn't.
 - RE2 has no backreferences (`\1`) or lookarounds; it rejects those patterns, and regexbench exits with code 2.
 - Many SQL functions search rather than match the whole string: BigQuery's `REGEXP_CONTAINS` is a search, so compare with `--search` for it.
+- `(?a)` before a Python pattern makes its `\d` and `\w` ASCII, like RE2's.
 
 regexbench doesn't translate patterns between flavors.
 Tools already do that, among them [regex-translator](https://www.npmjs.com/package/regex-translator), [php-regex/regex-transpiler](https://packagist.org/packages/php-regex/regex-transpiler), [oniguruma-to-es](https://www.npmjs.com/package/oniguruma-to-es) and [Pomsky](https://pomsky-lang.org/).
@@ -222,6 +225,9 @@ Version 0.4.1, the earlier design that proved equivalence with its own automata 
 
 Changes are listed in [CHANGELOG.md](CHANGELOG.md). Apache-2.0.
 
-## Working in this repository
+## Developing regexbench
+
+This section is for contributors; you don't need it to use the tool.
+
 
 Project metadata and research context live in [.plicara/README.md](.plicara/README.md); agent constraints live in [AGENTS.md](AGENTS.md). Use `make setup` and `make check` for the default local environment and verification. Expensive experiments, model downloads, and publication are separate explicit steps. Project status is authoritative in `.plicara/project.yaml`; no central board update is required.
