@@ -20,9 +20,14 @@ from .probes import pumps
 __all__ = ["safety", "Safety"]
 
 _LENGTHS = [16 * 2**step for step in range(11)]  # 16 to 16,384 characters
+# Past the last length, only attacks still growing go on, so a quadratic that is
+# just above the noise at 16,384 characters still shows.
+_LONGER = [32_768, 65_536, 131_072]
 _SUFFIXES = ("!", "\x00", "\n")
+_FAILING = 3  # endings kept per attack: ones that make a short attack fail
 _NOISE = 0.005  # timings below this are too small to read growth from
 _GROWING = 3.0  # time ratio per doubling: about 2 is linear, 4 quadratic, 8 cubic
+_STILL_GROWING = 2.5  # a last doubling at least this keeps an attack going past 16,384
 _EXPLODING = 50.0
 
 
@@ -56,17 +61,53 @@ def _attack(prefix: str, pump: str, suffix: str, length: int) -> str:
     return prefix + pump * max(1, length // len(pump)) + suffix
 
 
+def _candidates(pattern: str, engine: str, mode: str, timeout: float) -> list[tuple]:
+    """Attacks to time: (prefix, pump, suffix).
+
+    Each repeat gives one: the text that reaches it, then its body many times.
+    In search mode the lead-in and body repeated together is another, since a
+    search retries from every position. An attack only backtracks if its ending
+    makes the match fail, so endings are the usual three plus the pattern's own
+    characters, keeping the first few that make a short attack fail.
+    """
+    pumped = pumps(pattern)[:8]
+    if mode == "search":
+        pumped += [("", prefix + body) for prefix, body in pumped if prefix]
+    endings = list(dict.fromkeys([*_SUFFIXES, *pattern]))
+    trial = [(p, b, s) for p, b in pumped for s in endings]
+    if not trial:
+        return []
+    outcomes = run(
+        pattern,
+        [_attack(*candidate, _LENGTHS[0]) for candidate in trial],
+        engine=engine,
+        mode=mode,
+        timeout=timeout,
+        stop_at_timeout=True,  # a hang here is kept, and so is every text after it
+    )
+    kept: list[tuple] = []
+    for prefix, body in pumped:
+        failing = [
+            candidate
+            for candidate, outcome in zip(trial, outcomes, strict=True)
+            if candidate[:2] == (prefix, body) and outcome.matched is not True
+        ]
+        kept += failing[:_FAILING] or [(prefix, body, _SUFFIXES[0])]
+    return list(dict.fromkeys(kept))
+
+
 def _growth(series: list[tuple[int, float]]) -> list[float]:
     readable = [seconds for _, seconds in series if seconds >= _NOISE]
     return [later / earlier for earlier, later in zip(readable, readable[1:], strict=False)]
 
 
 def _worst(series: dict[int, list[tuple[int, float]]]) -> tuple[float, int | None]:
-    """The fastest-growing attack whose last two doublings both grew, if any."""
+    """The fastest-growing attack whose last two doublings grew, if any."""
     worst: tuple[float, int | None] = (0.0, None)
     for index, history in series.items():
         ratios = _growth(history)
-        if len(ratios) >= 2 and min(ratios[-2:]) >= _GROWING and max(ratios) > worst[0]:
+        # The last two doublings together, so one noisy reading doesn't hide growth.
+        if len(ratios) >= 2 and ratios[-1] * ratios[-2] >= _GROWING**2 and max(ratios) > worst[0]:
             worst = (max(ratios), index)
     return worst
 
@@ -94,22 +135,28 @@ def safety(
         run(pattern, [], engine=engine, mode=mode)  # report a bad pattern before timing anything
     except PatternError as exc:
         raise PatternError(f"pattern {pattern!r} in {engine}: {exc}") from exc
-    candidates = [(p, b, s) for p, b in pumps(pattern)[:8] for s in _SUFFIXES]
+    candidates = _candidates(pattern, engine, mode, timeout)
     series: dict[int, list[tuple[int, float]]] = {i: [] for i in range(len(candidates))}
     started = time.monotonic()
 
-    for length in _LENGTHS if candidates else []:
-        texts = [_attack(*candidate, length) for candidate in candidates]
+    for length in _LENGTHS + _LONGER if candidates else []:
+        active = list(range(len(candidates)))
+        if length > _LENGTHS[-1]:
+            active = [i for i in active if _growth(series[i])[-1:] >= [_STILL_GROWING]]
+            if not active:
+                break
+        texts = [_attack(*candidates[i], length) for i in active]
         outcomes = run(
             pattern, texts, engine=engine, mode=mode, timeout=timeout, stop_at_timeout=True
         )
-        for index, outcome in enumerate(outcomes):
+        for index, outcome in zip(active, outcomes, strict=False):
             if outcome.error is not None:  # the engine raised on this text: no timing
                 continue
             if outcome.matched is None and outcome.seconds:  # this one hung
                 history = series[index] + [(length, None)]
                 risk = "exponential" if length <= 256 else "polynomial"
-                return Safety(risk, texts[index], history, mode)  # type: ignore[arg-type]
+                attack = _attack(*candidates[index], length)
+                return Safety(risk, attack, history, mode)  # type: ignore[arg-type]
             series[index].append((length, outcome.seconds))
         worst = _worst(series)
         if worst[1] is not None or time.monotonic() - started > budget:

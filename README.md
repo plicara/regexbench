@@ -192,6 +192,7 @@ Things that often differ between them:
 - RE2's `\d` and `\w` are ASCII only; Python's match other scripts' digits and letters too.
 - Python's `$` also matches just before a trailing newline; RE2's doesn't.
 - RE2 has no backreferences (`\1`) or lookarounds; it rejects those patterns with its own message, and regexbench exits with code 2.
+- RE2 writes end of text as `\z`; it rejects Python's `\Z`.
 - Many SQL functions search rather than match the whole string: BigQuery's `REGEXP_CONTAINS` is a search, so compare with `--search` for it.
 - `(?a)` before a Python pattern makes its `\d` and `\w` ASCII, like RE2's.
 
