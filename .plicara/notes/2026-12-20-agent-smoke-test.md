@@ -35,7 +35,8 @@ After round 1:
 
 After rounds 2 and 3:
 - Probe generation shares its 2000-string budget between seeds in turn. Before, it dropped the longest strings first, which always included `seed + "\n"`. That caused the task 6 miss. On the 1,038 validation pairs it now finds 578 of 586 known differences, up from 577, with no false ones.
-- check names its mode.
+- check and compare name their mode.
+- The README says when compare needs `--search`.
 - An error on a pattern compared with itself no longer says "pattern b".
 - A bad `--examples` file says what shape it should have.
 - The README explains:
@@ -43,6 +44,8 @@ After rounds 2 and 3:
   - `(?a)` goes before `^`.
   - `٣` stands for every non-ASCII digit, fullwidth included.
   - What `--examples` means for compare.
+
+Two reruns on the final build (tasks 6 and 9) were right. In task 6, compare found the trailing-newline difference unaided, and in task 9 the agent placed `(?a)` correctly.
 
 ## Left as is
 

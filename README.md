@@ -182,7 +182,7 @@ regexbench compare '\w+' '\w+' --engine python --engine-b re2
 ```
 
 ```
-different on 19 strings (110 tried, showing the shortest 5):
+different on 19 strings (fullmatch, 110 tried, showing the shortest 5):
   'É'  matched by python only
   ...
 ```
