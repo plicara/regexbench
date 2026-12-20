@@ -190,6 +190,7 @@ different on 19 strings (fullmatch, 110 tried, showing the shortest 5):
 Things that often differ between them:
 
 - RE2's `\d` and `\w` are ASCII only; Python's match other scripts' digits and letters too.
+- RE2's `\s` is only tab, newline, form feed, carriage return and space; Python's also matches `\v`, `\x1c` to `\x1f`, `\x85` and Unicode spaces. compare tries only a few of these, one per string, so it can miss a difference that needs, say, a newline followed by `\x1c`.
 - Python's `$` also matches just before a trailing newline; RE2's doesn't.
 - RE2 has no backreferences (`\1`) or lookarounds; it rejects those patterns with its own message, and regexbench exits with code 2.
 - RE2 writes end of text as `\z`; it rejects Python's `\Z`.
