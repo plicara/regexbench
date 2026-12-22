@@ -241,6 +241,14 @@ def _parse(pattern: str):
         return None
 
 
+UNREADABLE = "its syntax is not Python's, so regexbench cannot build strings from it"
+
+
+def parses(pattern: str) -> bool:
+    """Whether Python's parser reads the pattern, so strings can be built from it."""
+    return _parse(pattern) is not None
+
+
 def members(pattern: str) -> list[str]:
     """Strings the pattern is expected to match, shortest first."""
     tree = _parse(pattern)
@@ -276,9 +284,7 @@ def _near_misses(seed: str, swaps: list[str]) -> list[str]:
     return out
 
 
-def probes(
-    patterns: Iterable[str], examples: Iterable[str] = (), *, ascii: bool = False
-) -> list[str]:
+def probes(patterns: Iterable[str], examples: Iterable[str] = ()) -> list[str]:
     """Members and near misses of every pattern, plus the examples, shortest first."""
     examples = list(examples)
     patterns = list(patterns)
@@ -321,7 +327,4 @@ def probes(
         [miss for miss in _near_misses(seed, swaps) if miss not in kept] for seed in seeds[:150]
     ]
     extra = list(dict.fromkeys(_interleave(misses)))[: max(0, _MAX_PROBES - len(kept))]
-    result = sorted(kept | set(extra), key=lambda s: (len(s), s))
-    if ascii:
-        result = [text for text in result if text.isascii()]
-    return result
+    return sorted(kept | set(extra), key=lambda s: (len(s), s))

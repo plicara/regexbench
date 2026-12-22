@@ -15,7 +15,7 @@ DIFFERENT = [
 ]
 
 SAME = [
-    (r"(ab)+", r"ab(ab)*"),
+    (r"(?:ab)+", r"ab(?:ab)*"),
     (r"[0-9]+", r"[0-9][0-9]*"),
     (r"(?i)abc", r"[aA][bB][cC]"),
     (r"colou?r", r"colo(u)?r"),
@@ -51,7 +51,48 @@ def test_an_example_can_reveal_what_generated_strings_miss():
 
 def test_search_mode_compares_matches_anywhere_in_the_text():
     assert compare(r"a", r".*a.*").different
-    assert not compare(r"a", r".*a.*", mode="search").different
+    assert not compare(r"a", r".*a.*", mode="search", match_only=True).different
+
+
+@pytest.mark.parametrize(
+    "a, b, says",
+    [
+        (r"a.*b", r"a.*?b", "matches 'a"),
+        (r"cat|category", r"category|cat", "cat|category matches 'cat', category|cat matches"),
+        (r"(\d+)-(\d+)", r"(\d)+-(\d+)", "group 1 is"),
+        (r"a*", r"a*(?=b)|$", None),
+    ],
+)
+def test_patterns_that_match_the_same_strings_but_extract_different_text(a, b, says):
+    result = compare(a, b, mode="search")
+    first = result.differences[0]
+    x, y = re.search(a, first.text), re.search(b, first.text)
+    assert (first.a.start, first.a.text, first.a.groups) == (x.start(), x[0], x.groups())
+    assert (first.b.start, first.b.text, first.b.groups) == (y.start(), y[0], y.groups())
+    assert says is None or says in result.summary(a, b)
+    assert not compare(a, b, mode="search", match_only=True).different
+
+
+def test_strings_only_one_pattern_matches_come_before_different_extractions():
+    result = compare(r"a.*b", r"a.*?b?", mode="search", limit=999)
+    kinds = [d.matched_by for d in result.differences]
+    assert kinds == sorted(kinds, key="both".__eq__) and len(set(kinds)) > 1
+
+
+def test_different_group_counts_are_mentioned_not_reported_as_a_difference():
+    result = compare(r"(\d+)-(\d+)", r"(\d+)-\d+")
+    assert not result.different
+    assert result.groups == (2, 1)
+    assert "groups were not compared" in result.summary()
+
+
+def test_compare_stops_after_a_few_strings_hang():
+    hang = ["a" * n + "!" for n in range(40, 50)]
+    result = compare(r"^(a|aa)+$", r"^(a|aa)+$", examples=hang, timeout=0.1)
+    assert result.timeouts == hang[:5]
+    assert result.untried > 0
+    assert result.inconclusive
+    assert "no difference found" not in result.summary()
 
 
 def test_a_text_that_times_out_is_reported_not_counted():
@@ -84,10 +125,12 @@ def test_every_difference_on_real_world_patterns_is_confirmed_by_re():
         except re.error:
             continue
         for diff in compare(pattern, other, timeout=0.3).differences:
-            matched_a = re.fullmatch(pattern, diff.text) is not None
-            matched_b = re.fullmatch(other, diff.text) is not None
-            assert matched_a != matched_b
-            assert diff.matched_by == ("a" if matched_a else "b")
+            x, y = re.fullmatch(pattern, diff.text), re.fullmatch(other, diff.text)
+            if diff.matched_by == "both":
+                assert (x[0], x.groups()) != (y[0], y.groups())
+            else:
+                assert (x is None) != (y is None)
+                assert diff.matched_by == ("a" if x else "b")
             checked += 1
     assert checked > 100
 

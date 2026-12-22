@@ -17,7 +17,7 @@ from importlib.metadata import PackageNotFoundError, version
 
 from .check import Check, Failure, check
 from .compare import Comparison, Difference, compare
-from .engines import ENGINES, EngineUnavailable, Outcome, PatternError, run
+from .engines import ENGINES, EngineUnavailable, Match, Outcome, PatternError, run
 from .safety import Safety, safety
 
 try:
@@ -32,6 +32,7 @@ __all__ = [
     "Difference",
     "EngineUnavailable",
     "Failure",
+    "Match",
     "Outcome",
     "PatternError",
     "Safety",

@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, field
 
 from .engines import PatternError, run
-from .probes import pumps
+from .probes import UNREADABLE, parses, pumps
 
 __all__ = ["safety", "Safety"]
 
@@ -83,7 +83,7 @@ def _candidates(pattern: str, engine: str, mode: str, timeout: float) -> list[tu
         engine=engine,
         mode=mode,
         timeout=timeout,
-        stop_at_timeout=True,  # a hang here is kept, and so is every text after it
+        max_timeouts=1,  # a hang here is kept, and so is every text after it
     )
     kept: list[tuple] = []
     for prefix, body in pumped:
@@ -135,6 +135,8 @@ def safety(
         run(pattern, [], engine=engine, mode=mode)  # report a bad pattern before timing anything
     except PatternError as exc:
         raise PatternError(f"pattern {pattern!r} in {engine}: {exc}") from exc
+    if not parses(pattern):
+        raise ValueError(f"cannot test pattern {pattern!r}: {UNREADABLE}")
     candidates = _candidates(pattern, engine, mode, timeout)
     series: dict[int, list[tuple[int, float]]] = {i: [] for i in range(len(candidates))}
     started = time.monotonic()
@@ -146,13 +148,11 @@ def safety(
             if not active:
                 break
         texts = [_attack(*candidates[i], length) for i in active]
-        outcomes = run(
-            pattern, texts, engine=engine, mode=mode, timeout=timeout, stop_at_timeout=True
-        )
+        outcomes = run(pattern, texts, engine=engine, mode=mode, timeout=timeout, max_timeouts=1)
         for index, outcome in zip(active, outcomes, strict=False):
             if outcome.error is not None:  # the engine raised on this text: no timing
                 continue
-            if outcome.matched is None and outcome.seconds:  # this one hung
+            if outcome.matched is None and outcome.ran:  # this one hung
                 history = series[index] + [(length, None)]
                 risk = "exponential" if length <= 256 else "polynomial"
                 attack = _attack(*candidates[index], length)

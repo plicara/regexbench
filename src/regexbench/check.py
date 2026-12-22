@@ -55,7 +55,8 @@ def check(
 ) -> Check:
     """Run `pattern` on every string and report the ones that came out wrong.
 
-    A string that times out counts as a failure.
+    A string that times out counts as a failure. Raises ValueError when there
+    are no strings, since passing none of them says nothing about the pattern.
 
     >>> check(r"\\d{3}-\\d{4}", match=["555-1234"], reject=["5551234"]).ok
     True
@@ -66,6 +67,8 @@ def check(
         outcomes = run(pattern, texts, engine=engine, mode=mode, timeout=timeout)
     except PatternError as exc:
         raise PatternError(f"pattern {pattern!r} in {engine}: {exc}") from exc
+    if not expected:
+        raise ValueError("nothing to check: give at least one string to match or reject")
     failures = [
         Failure(text, want, outcome.matched, outcome.error)
         for (text, want), outcome in zip(expected, outcomes, strict=True)

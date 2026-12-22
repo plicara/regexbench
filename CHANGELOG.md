@@ -13,11 +13,11 @@ The old engine needed a fix for every construct `re` supports, and every audit f
 ### Added
 
 - `check`: run a pattern on strings it should match and strings it should reject, and name the ones that came out wrong.
-- `compare`: find the shortest strings on which two patterns, or one pattern in two engines, disagree. It reports "no difference found" rather than "equivalent".
+- `compare`: find short strings on which two patterns, or one pattern in two engines, disagree: only one matches, or both match but extract different text or groups (`--match-only` leaves that second kind out). It reports "no difference found" rather than "equivalent", and "inconclusive" when a pattern hangs too often to tell.
 - `safety`: time a pattern on growing attack strings and report linear, polynomial or exponential growth, with the attack string. It catches `^(a|aa)+$`, which 0.4's screen reported as safe.
 - Engines: any module with `re`'s API runs through one child-process runner. `python` is built in, and `pip install 'regexbench[re2]'` adds Google RE2, the engine behind BigQuery and DuckDB.
 - `regexbench engines` lists the engines and whether each is installed.
-- `--json` on every command, and exit codes 0, 1 and 2 for nothing found, something found, and could not run.
+- `--json` on every command, and exit codes 0, 1 and 2 for nothing found, something found, and no answer.
 
 ### Removed
 
