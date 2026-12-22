@@ -45,3 +45,7 @@ def test_an_attack_ends_with_a_character_that_makes_it_fail():
     # "!", NUL and a newline all let this match succeed; "$" or "#" make it fail.
     pattern = r"""^(?:(?:(\$[A-Za-z0-9:.]*\$)|(?:#[="'#,\$]|[^#$])*))+$"""
     assert safety(pattern).risk == "exponential"
+
+
+def test_running_out_of_budget_is_not_an_all_clear():
+    assert safety(r"(.*)a(.*)b(.*)c", budget=0.3).risk == "polynomial"

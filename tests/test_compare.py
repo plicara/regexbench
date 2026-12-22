@@ -61,6 +61,9 @@ def test_search_mode_compares_matches_anywhere_in_the_text():
         (r"cat|category", r"category|cat", "cat|category matches 'cat', category|cat matches"),
         (r"(\d+)-(\d+)", r"(\d)+-(\d+)", "group 1 is"),
         (r"a*", r"a*(?=b)|$", None),
+        # an ending of several characters has to come twice for these to differ
+        (r"<title>(.*?)</title>", r"<title>(.*)</title>", "matches '<title>"),
+        (r"/\*.*?\*/", r"/\*.*\*/", None),
     ],
 )
 def test_patterns_that_match_the_same_strings_but_extract_different_text(a, b, says):

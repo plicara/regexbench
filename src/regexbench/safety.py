@@ -123,8 +123,8 @@ def safety(
     """Report how matching time grows as attack strings get longer.
 
     `mode` defaults to "search", the worst case for a backtracking engine.
-    `timeout` is the most one attack string may take; `budget` caps the total
-    wall-clock time spent.
+    `timeout` is the most one attack string may take; after `budget`
+    seconds only the slowest attack is followed further.
 
     >>> safety(r"^(a|aa)+$").risk
     'exponential'
@@ -141,8 +141,8 @@ def safety(
     series: dict[int, list[tuple[int, float]]] = {i: [] for i in range(len(candidates))}
     started = time.monotonic()
 
+    active = list(range(len(candidates)))
     for length in _LENGTHS + _LONGER if candidates else []:
-        active = list(range(len(candidates)))
         if length > _LENGTHS[-1]:
             active = [i for i in active if _growth(series[i])[-1:] >= [_STILL_GROWING]]
             if not active:
@@ -158,9 +158,11 @@ def safety(
                 attack = _attack(*candidates[index], length)
                 return Safety(risk, attack, history, mode)  # type: ignore[arg-type]
             series[index].append((length, outcome.seconds))
-        worst = _worst(series)
-        if worst[1] is not None or time.monotonic() - started > budget:
+        if _worst(series)[1] is not None:
             break
+        if time.monotonic() - started > budget:
+            # Stopping here would call a slow pattern linear, so follow the slowest attack.
+            active = [max(active, key=lambda i: series[i][-1][1] if series[i] else 0.0)]
 
     worst = _worst(series)
     if worst[1] is None:

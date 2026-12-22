@@ -274,7 +274,8 @@ def _interleave(lists: list[list[str]]) -> list[str]:
 
 
 def _near_misses(seed: str, swaps: list[str]) -> list[str]:
-    out = [seed + "\n", "\n" + seed, seed + "x", "x" + seed, seed.swapcase()]
+    # Twice in a row: where a greedy repeat runs on to the second ending and a lazy one stops.
+    out = [seed + "\n", "\n" + seed, seed + "x", "x" + seed, seed.swapcase(), seed + seed]
     for index in range(min(len(seed), 12)):
         out.append(seed[:index] + seed[index + 1 :])
         out.append(seed[:index] + seed[index] + seed[index:])

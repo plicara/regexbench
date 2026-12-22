@@ -59,7 +59,7 @@ regexbench compare '\d+' '[0-9]+'
 ```
 
 ```
-different on 18 strings (fullmatch, 283 tried, showing 5):
+different on 18 strings (fullmatch, 285 tried, showing 5):
   '٣'  matched by \d+ only
   '0٣'  matched by \d+ only
   ...
@@ -74,7 +74,7 @@ regexbench compare 'a.*b' 'a.*?b' --search
 ```
 
 ```
-different on 5 strings (search, 187 tried):
+different on 10 strings (search, 193 tried, showing 5):
   'abb'  a.*b matches 'abb', a.*?b matches 'ab'
   ...
 ```
@@ -90,7 +90,7 @@ regexbench compare '[0-9][0-9]*' '[0-9]+'
 ```
 
 ```
-no difference found (fullmatch, 430 strings tried)
+no difference found (fullmatch, 440 strings tried)
 ```
 
 The same command covers three jobs:
@@ -107,7 +107,7 @@ If a pattern hangs on five strings, compare stops there. If it had found nothing
 `--ascii` leaves out strings with characters like `٣`, for when your input is plain ASCII. It narrows what is tested; it does not make two patterns the same. The output says how many strings it left out:
 
 ```
-no difference found (fullmatch, 227 strings tried, 56 non-ASCII skipped)
+no difference found (fullmatch, 229 strings tried, 56 non-ASCII skipped)
 ```
 
 To make Python treat `\d` and `\w` as ASCII the way RE2 does, put `(?a)` at the very start of the Python pattern instead, before any `^`: `(?a)^\w+$`. RE2 rejects `(?a)`, so add it on the Python side only.
@@ -170,7 +170,7 @@ With `--json`, each command prints one JSON object, with non-ASCII characters wr
 `compare`:
 
 ```json
-{"different": true, "a": {"pattern": "\\d+", "engine": "python"}, "b": {"pattern": "[0-9]+", "engine": "python"}, "mode": "fullmatch", "found": 18, "tried": 283, "skipped": 0, "differences": [{"text": "\u0663", "matched_by": "a"}], "groups": null, "timeouts": 0, "untried": 0, "inconclusive": false}
+{"different": true, "a": {"pattern": "\\d+", "engine": "python"}, "b": {"pattern": "[0-9]+", "engine": "python"}, "mode": "fullmatch", "found": 18, "tried": 285, "skipped": 0, "differences": [{"text": "\u0663", "matched_by": "a"}], "groups": null, "timeouts": 0, "untried": 0, "inconclusive": false}
 ```
 
 `matched_by` is `"a"` or `"b"` when only that side matched the string. It is `"both"` when they matched differently, and then `a` and `b` say what each one got:
@@ -209,7 +209,7 @@ regexbench compare '\w+' '\w+' --engine python --engine-b re2
 ```
 
 ```
-different on 41 strings (fullmatch, 240 tried, showing 5):
+different on 41 strings (fullmatch, 242 tried, showing 5):
   'É'  matched by python only
   ...
 ```
