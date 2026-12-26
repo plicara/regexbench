@@ -1,5 +1,7 @@
 # regexbench
 
+> **Status (2026-12-26): frozen.** Bug fixes only; no new features are planned. This README describes 0.5.0, which is not released yet: PyPI still has 0.4.1.
+
 A small tool that runs real regex engines on your pattern and reports what they did.
 
 It does three things:
