@@ -1,0 +1,85 @@
+"""Find strings on which two patterns, or one pattern in two engines, disagree.
+
+Every difference reported here is one a real engine produced, so it is real.
+Finding none is not proof that there is none: it means none of the strings
+tried turned one up.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+from .engines import DEFAULT_TIMEOUT, run
+from .probes import probes
+
+__all__ = ["compare", "Comparison", "Difference"]
+
+
+@dataclass(frozen=True)
+class Difference:
+    text: str
+    matched_by: str  # "a" or "b"
+
+
+@dataclass(frozen=True)
+class Comparison:
+    differences: list[Difference]
+    tried: int
+    timeouts: list[str] = field(default_factory=list)
+
+    @property
+    def different(self) -> bool:
+        return bool(self.differences)
+
+    def summary(self, a: str = "a", b: str = "b") -> str:
+        if not self.differences:
+            line = f"no difference found ({self.tried} strings tried)"
+        else:
+            count = len(self.differences)
+            lines = [f"different on {count} string{'s' if count != 1 else ''}:"]
+            for diff in self.differences:
+                side = a if diff.matched_by == "a" else b
+                lines.append(f"  {diff.text!r}  matched by {side} only")
+            line = "\n".join(lines)
+        if self.timeouts:
+            line += f"\n{len(self.timeouts)} string(s) timed out and were not compared"
+        return line
+
+
+def compare(
+    a: str,
+    b: str,
+    *,
+    engine: str = "python",
+    engine_b: str | None = None,
+    mode: str = "fullmatch",
+    examples: Iterable[str] = (),
+    ascii: bool = False,
+    timeout: float = DEFAULT_TIMEOUT,
+    limit: int = 5,
+) -> Comparison:
+    """Compare pattern `a` in `engine` with pattern `b` in `engine_b`.
+
+    `engine_b` defaults to `engine`. Pass the same pattern twice with two
+    engines to check portability. `examples` are tried along with the
+    generated strings. `ascii` skips strings with non-ASCII characters.
+    Up to `limit` differences come back, shortest first.
+
+    >>> compare(r"[0-9]+", r"[0-9][0-9]*").different
+    False
+    >>> compare(r"a+", r"a*").differences[0]
+    Difference(text='', matched_by='b')
+    """
+    texts = probes([a, b], examples, ascii=ascii)
+    left = run(a, texts, engine=engine, mode=mode, timeout=timeout)
+    right = run(b, texts, engine=engine_b or engine, mode=mode, timeout=timeout)
+
+    differences: list[Difference] = []
+    timeouts: list[str] = []
+    for text, x, y in zip(texts, left, right, strict=True):
+        if x.matched is None or y.matched is None:
+            timeouts.append(text)
+        elif x.matched != y.matched:
+            differences.append(Difference(text, "a" if x.matched else "b"))
+    return Comparison(differences[:limit], len(texts), timeouts)
