@@ -175,11 +175,23 @@ regexbench engines
 | `python` | Python's built-in `re` | included |
 | `re2` | Google RE2, the engine behind BigQuery, DuckDB, Go and ClickHouse | `pip install 'regexbench[re2]'` |
 
+For example, the same pattern in Python and in RE2:
+
+```bash
+regexbench compare '\w+' '\w+' --engine python --engine-b re2
+```
+
+```
+different on 19 strings (fullmatch, 110 tried, showing the shortest 5):
+  'É'  matched by python only
+  ...
+```
+
 Things that often differ between them:
 
 - RE2's `\d` and `\w` are ASCII only; Python's match other scripts' digits and letters too.
 - Python's `$` also matches just before a trailing newline; RE2's doesn't.
-- RE2 has no backreferences (`\1`) or lookarounds; it rejects those patterns, and regexbench exits with code 2.
+- RE2 has no backreferences (`\1`) or lookarounds; it rejects those patterns with its own message, and regexbench exits with code 2.
 - Many SQL functions search rather than match the whole string: BigQuery's `REGEXP_CONTAINS` is a search, so compare with `--search` for it.
 - `(?a)` before a Python pattern makes its `\d` and `\w` ASCII, like RE2's.
 

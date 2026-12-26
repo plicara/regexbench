@@ -26,7 +26,8 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "ruff>=0.6"]
+re2 = ["google-re2>=1.1"]
+dev = ["pytest>=8.0", "ruff>=0.6", "google-re2>=1.1"]
 
 [project.scripts]
 regexbench = "regexbench.cli:main"
