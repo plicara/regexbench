@@ -1,254 +1,122 @@
-"""ReDoS screening for generated patterns.
+"""Time a pattern on growing attack strings to see whether it can hang.
 
-Two passes, because each catches what the other misses:
+Backtracking engines can take time that grows polynomially or exponentially
+with the input. The attack strings are built from the pattern's own repeats:
+the text that reaches a repeat, one pass through its body repeated many times,
+and a character that makes the match fail at the end.
 
-1. **Structural.** Look for the shapes that cause catastrophic backtracking —
-   a quantifier wrapping a quantified group, or alternation branches that can
-   match the same text. Cheap, and explains *why* a pattern is dangerous.
-2. **Empirical.** Actually run the pattern against attack strings under a
-   timeout. Catches shapes the structural pass doesn't model.
-
-Neither is a proof of safety. A SAFE verdict means "no known-bad shape and no
-blow-up on the strings we tried", which is a screening result, not a
-guarantee.
+This is a screen, not a proof. It reports "linear" when none of its attack
+strings slowed the engine down, which is not the same as "no string can".
 """
 
 from __future__ import annotations
 
-import re
+import time
+from dataclasses import dataclass, field
 
-from ._parse import Alternate, CharSet, Concat, Node, Repeat, Unsupported, parse
-from .execute import match_many
-from .types import Risk, SafetyResult
+from .engines import PatternError, run
+from .probes import pumps
 
-__all__ = ["screen", "attack_strings"]
+__all__ = ["safety", "Safety"]
 
-_PROBE_TIMEOUT = 0.5
-_PROBE_LENGTHS = (14, 20, 26)
+_LENGTHS = [16 * 2**step for step in range(11)]  # 16 to 16,384 characters
+_SUFFIXES = ("!", "\x00", "\n")
+_NOISE = 0.005  # timings below this are too small to read growth from
+_GROWING = 3.0  # time ratio per doubling: about 2 is linear, 4 quadratic, 8 cubic
+_EXPLODING = 50.0
 
 
-def screen(pattern: str, empirical: bool = True) -> SafetyResult:
-    """Screen `pattern` for ReDoS exposure."""
+@dataclass(frozen=True)
+class Safety:
+    risk: str  # "linear", "polynomial" or "exponential"
+    attack: str | None = None
+    timings: list[tuple[int, float | None]] = field(default_factory=list)
+    mode: str = "search"
+
+    @property
+    def ok(self) -> bool:
+        return self.risk == "linear"
+
+    def summary(self) -> str:
+        if self.attack is None:
+            return f"{self.risk} ({self.mode}): no attack string slowed it down"
+        shown = ", ".join(
+            f"{'timed out' if seconds is None else f'{seconds:.3g}s'} at {length} chars"
+            for length, seconds in self.timings[-3:]
+        )
+        attack = (
+            repr(self.attack)
+            if len(self.attack) <= 60
+            else (f"{self.attack[:30]!r} ... {self.attack[-10:]!r} ({len(self.attack)} chars)")
+        )
+        return f"{self.risk} ({self.mode}): {shown}\nattack: {attack}"
+
+
+def _attack(prefix: str, pump: str, suffix: str, length: int) -> str:
+    return prefix + pump * max(1, length // len(pump)) + suffix
+
+
+def _growth(series: list[tuple[int, float]]) -> list[float]:
+    readable = [seconds for _, seconds in series if seconds >= _NOISE]
+    return [later / earlier for earlier, later in zip(readable, readable[1:], strict=False)]
+
+
+def _worst(series: dict[int, list[tuple[int, float]]]) -> tuple[float, int | None]:
+    """The fastest-growing attack whose last two doublings both grew, if any."""
+    worst: tuple[float, int | None] = (0.0, None)
+    for index, history in series.items():
+        ratios = _growth(history)
+        if len(ratios) >= 2 and min(ratios[-2:]) >= _GROWING and max(ratios) > worst[0]:
+            worst = (max(ratios), index)
+    return worst
+
+
+def safety(
+    pattern: str,
+    *,
+    engine: str = "python",
+    mode: str = "search",
+    timeout: float = 1.0,
+    budget: float = 10.0,
+) -> Safety:
+    """Report how matching time grows as attack strings get longer.
+
+    `mode` defaults to "search", the worst case for a backtracking engine.
+    `timeout` is the most one attack string may take; `budget` caps the total
+    wall-clock time spent.
+
+    >>> safety(r"^(a|aa)+$").risk
+    'exponential'
+    >>> safety(r"^\\d{3}-\\d{4}$").risk
+    'linear'
+    """
     try:
-        re.compile(pattern)
-    except re.error as exc:
-        return SafetyResult(Risk.SAFE, reason=f"pattern does not compile: {exc}")
+        run(pattern, [], engine=engine, mode=mode)  # report a bad pattern before timing anything
+    except PatternError as exc:
+        raise PatternError(f"pattern {pattern!r} in {engine}: {exc}") from exc
+    candidates = [(p, b, s) for p, b in pumps(pattern)[:8] for s in _SUFFIXES]
+    series: dict[int, list[tuple[int, float]]] = {i: [] for i in range(len(candidates))}
+    started = time.monotonic()
 
-    structural = _structural(pattern)
-    if structural.risk is Risk.EXPONENTIAL:
-        return structural
-
-    if empirical:
-        found = _empirical(pattern)
-        if found is not None:
-            return found
-
-    return structural
-
-
-def _structural(pattern: str) -> SafetyResult:
-    try:
-        ast, _ = parse(pattern)
-    except Unsupported:
-        # Outside the parseable subset — the empirical pass is all we have.
-        return SafetyResult(
-            Risk.SAFE, reason="not statically analyzable; screened empirically only"
+    for length in _LENGTHS if candidates else []:
+        texts = [_attack(*candidate, length) for candidate in candidates]
+        outcomes = run(
+            pattern, texts, engine=engine, mode=mode, timeout=timeout, stop_at_timeout=True
         )
+        for index, outcome in enumerate(outcomes):
+            if outcome.matched is None and outcome.seconds:  # this one hung
+                history = series[index] + [(length, None)]
+                risk = "exponential" if length <= 256 else "polynomial"
+                return Safety(risk, texts[index], history, mode)  # type: ignore[arg-type]
+            series[index].append((length, outcome.seconds))
+        worst = _worst(series)
+        if worst[1] is not None or time.monotonic() - started > budget:
+            break
 
-    if _nested_quantifier(ast):
-        return SafetyResult(
-            Risk.EXPONENTIAL,
-            reason="a quantifier wraps a quantified group, e.g. (a+)+ — "
-            "exponential backtracking on a failing suffix",
-        )
-    if _ambiguous_alternation(ast):
-        return SafetyResult(
-            Risk.EXPONENTIAL,
-            reason="a quantifier wraps alternation whose branches overlap, e.g. (a|a)* — "
-            "the engine retries every split",
-        )
-    if _bounded_nested_quantifier(ast):
-        return SafetyResult(
-            Risk.POLYNOMIAL,
-            reason="a bounded quantifier wraps an unbounded one, e.g. (a+){10} — "
-            "the bound caps the nesting, but the engine still tries every split",
-        )
-    if _adjacent_quantifiers(ast):
-        return SafetyResult(
-            Risk.POLYNOMIAL,
-            reason="two quantifiers over overlapping character sets in sequence, "
-            "e.g. \\s*\\s* — quadratic on a failing match",
-        )
-    return SafetyResult(Risk.SAFE, reason="no known-vulnerable structure")
-
-
-def _nested_quantifier(node: Node) -> bool:
-    """A repeat whose body can itself repeat, and can match more than one way."""
-    if isinstance(node, Repeat):
-        if _unbounded(node) and _contains_variable_repeat(node.node):
-            return True
-    return any(_nested_quantifier(child) for child in _children(node))
-
-
-def _bounded_nested_quantifier(node: Node) -> bool:
-    """A bounded repeat wrapping an ambiguous body: `(a+){10}`, `(a|a){10}`.
-
-    Not exponential — the bound caps how deep the nesting goes — but not safe
-    either: the engine still tries every way to split the subject into that
-    many pieces, which is polynomial of degree the bound and is already
-    unusable at `(a+){10}` on a few dozen characters.
-    """
-    if isinstance(node, Repeat) and not _unbounded(node) and _repeats(node):
-        inner = node.node
-        if _contains_variable_repeat(inner):
-            return True
-        if isinstance(inner, Alternate) and _branches_overlap(inner):
-            return True
-    return any(_bounded_nested_quantifier(child) for child in _children(node))
-
-
-def _ambiguous_alternation(node: Node) -> bool:
-    if isinstance(node, Repeat) and _unbounded(node):
-        inner = node.node
-        if isinstance(inner, Alternate) and _branches_overlap(inner):
-            return True
-    return any(_ambiguous_alternation(child) for child in _children(node))
-
-
-def _adjacent_quantifiers(node: Node) -> bool:
-    if isinstance(node, Concat):
-        parts = node.parts
-        for left, right in zip(parts, parts[1:], strict=False):
-            if (
-                isinstance(left, Repeat)
-                and isinstance(right, Repeat)
-                and _variable_length(left)
-                and _variable_length(right)
-                and _sets_overlap(left.node, right.node)
-            ):
-                return True
-    return any(_adjacent_quantifiers(child) for child in _children(node))
-
-
-def _branches_overlap(node: Alternate) -> bool:
-    sets = [o for o in node.options if isinstance(o, CharSet)]
-    for i, left in enumerate(sets):
-        for right in sets[i + 1 :]:
-            if _sets_overlap(left, right):
-                return True
-    return False
-
-
-def _sets_overlap(left: Node, right: Node) -> bool:
-    if not isinstance(left, CharSet) or not isinstance(right, CharSet):
-        return False
-    if left.negated and right.negated:
-        return True
-    if left.negated or right.negated:
-        positive, negative = (right, left) if left.negated else (left, right)
-        return bool(positive.chars - negative.chars)
-    return bool(left.chars & right.chars)
-
-
-def _unbounded(node: Repeat) -> bool:
-    return node.maximum is None
-
-
-def _repeats(node: Repeat) -> bool:
-    """Whether the body can run more than once — where split ambiguity starts."""
-    return node.maximum is None or node.maximum > 1
-
-
-def _variable_length(node: Repeat) -> bool:
-    """Whether the repeat can match more than one number of characters."""
-    return node.maximum is None or node.maximum > node.minimum
-
-
-def _wide(node: Repeat) -> bool:
-    """Whether the repeat spans at least two *positive* lengths.
-
-    `[0-9]{0,7}` does, and one of those inside an outer `+` is enough to make
-    splitting a run of digits combinatorial — `^([1-9][0-9]{0,7})+$` is
-    unusable at two dozen characters. A lone `\d?` does not: it varies by one
-    optional character, and CPython's empty-loop guard keeps `(\d?)*` linear.
-    """
-    return node.maximum is None or node.maximum > max(node.minimum, 1)
-
-
-def _variable_repeats(node: Node) -> list[Repeat]:
-    """Every repeat below `node` whose width is not fixed."""
-    found = [node] if isinstance(node, Repeat) and _variable_length(node) else []
-    for child in _children(node):
-        found.extend(_variable_repeats(child))
-    return found
-
-
-def _contains_variable_repeat(node: Node) -> bool:
-    """Whether an outer quantifier has more than one way to consume `node`.
-
-    One wide repeat does it on its own. So does a run of narrow ones: every
-    atom in `((\.)?([\w-]?)(\.)?)` is a single optional, and CPython copes
-    with any one of them, but six in a row give the outer `+` combinatorially
-    many ways to divide the same text, and it hangs.
-    """
-    found = _variable_repeats(node)
-    return any(_wide(r) for r in found) or len(found) >= 2
-
-
-def _children(node: Node) -> tuple[Node, ...]:
-    if isinstance(node, Concat):
-        return node.parts
-    if isinstance(node, Alternate):
-        return node.options
-    if isinstance(node, Repeat):
-        return (node.node,)
-    return ()
-
-
-def attack_strings(pattern: str, length: int = 20) -> list[str]:
-    """Build candidate blow-up inputs for `pattern`.
-
-    The shape that hurts is a long run of something the pattern happily
-    consumes, followed by one character that forces the whole match to fail.
-    """
-    literals = sorted(set(re.findall(r"[A-Za-z0-9]", pattern)))
-    seeds = literals[:3] or ["a"]
-    if re.search(r"\\d|\[0-9", pattern):
-        seeds.append("1")
-    if re.search(r"\\s", pattern):
-        seeds.append(" ")
-
-    out = []
-    for seed in dict.fromkeys(seeds):
-        run = seed * length
-        out.append(run + "!")
-        out.append(run + "\x00")
-    return out
-
-
-def _empirical(pattern: str) -> SafetyResult | None:
-    for length in _PROBE_LENGTHS:
-        probes = attack_strings(pattern, length)
-        if not probes:
-            continue
-        # One child for all of this length's probes rather than one each: a
-        # pattern generates around six per length, and screening was spending
-        # nineteen process starts to answer a question that needs three.
-        # resume=False because the first hang already settles it.
-        try:
-            outcomes = match_many(
-                pattern, probes, method="search", timeout=_PROBE_TIMEOUT, resume=False
-            )
-        except re.error:
-            return None
-
-        for probe, outcome in zip(probes, outcomes, strict=True):
-            if outcome is None:
-                risk = Risk.EXPONENTIAL if length <= _PROBE_LENGTHS[0] else Risk.POLYNOMIAL
-                return SafetyResult(
-                    risk,
-                    reason=f"matching did not finish in {_PROBE_TIMEOUT}s on a "
-                    f"{len(probe)}-character input",
-                    witness=probe,
-                )
-    return None
+    worst = _worst(series)
+    if worst[1] is None:
+        return Safety("linear", mode=mode)
+    index = worst[1]
+    risk = "exponential" if worst[0] >= _EXPLODING else "polynomial"
+    attack = _attack(*candidates[index], series[index][-1][0])
+    return Safety(risk, attack, series[index], mode)  # type: ignore[arg-type]

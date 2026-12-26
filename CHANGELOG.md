@@ -5,6 +5,27 @@ Notable changes to `regexbench`. Format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html), with the caveat
 that a 0.x line makes no stability promise.
 
+## 0.5.0 — unreleased
+
+regexbench now runs real regex engines and reports what they did, instead of modelling Python's `re` with its own automata.
+The old engine needed a fix for every construct `re` supports, and every audit found more wrong answers; this design can miss a difference but cannot report a wrong one.
+
+### Added
+
+- `check`: run a pattern on strings it should match and strings it should reject, and name the ones that came out wrong.
+- `compare`: find the shortest strings on which two patterns, or one pattern in two engines, disagree. It reports "no difference found" rather than "equivalent".
+- `safety`: time a pattern on growing attack strings and report linear, polynomial or exponential growth, with the attack string. It catches `^(a|aa)+$`, which 0.4's screen reported as safe.
+- Engines: any module with `re`'s API runs through one child-process runner. `python` is built in; `re2` is registered for when its binding is installed.
+- `regexbench engines` lists the engines and whether each is installed.
+- `--json` on every command, and exit codes 0, 1 and 2 for nothing found, something found, and could not run.
+
+### Removed
+
+- `equivalent`, `is_regular`, `crosscheck` and the automata engine behind them. `compare` replaces them.
+- `screen`, `evaluate`, `Task`, `Report` and the `Verdict`, `Risk` and `Semantics` types.
+- The benchmark harness (`run`, `pass_at_k`, `SuiteReport`), the dataset loaders and the dk.brics dialect. 0.4.1 stays on PyPI for anyone scoring those corpora.
+- The `eq`, `run` and `crosscheck` commands.
+
 ## 0.4.1 — 2026-08-20
 
 ### Fixed

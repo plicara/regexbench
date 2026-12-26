@@ -1,84 +1,42 @@
-"""regexbench — evaluate a regex the way a benchmark should.
+"""regexbench: check, compare and safety-test regular expressions in real engines.
 
-Three things a generated pattern has to survive, none of which string
-comparison can tell you:
-
-    >>> from regexbench import equivalent, screen, check, Task
-    >>> bool(equivalent(r"[0-9]+", r"[0-9][0-9]*"))    # same language
+    >>> from regexbench import check, compare, safety
+    >>> check(r"^\\d{3}-\\d{4}$", match=["555-1234"], reject=["5551234"]).ok
     True
-    >>> screen(r"(a+)+$").risk.is_vulnerable          # ReDoS
-    True
-    >>> check(r"\\d{3}", Task(positives=["123"], negatives=["12", "abc"])).perfect
-    True
+    >>> compare(r"\\d+", r"[0-9]+").differences[0].text
+    '٣'
+    >>> safety(r"^(a|aa)+$").risk
+    'exponential'
 
-Built for scoring models that write regex, where exact-match against a
-reference is the wrong metric and unsafe output is a real cost.
-
-To score a model rather than a pattern, load a benchmark and run the whole
-thing:
-
-    >>> from regexbench import run                      # doctest: +SKIP
-    >>> from regexbench.datasets import load_regexeval   # doctest: +SKIP
-    >>> tasks = load_regexeval("RegexEval.json")         # doctest: +SKIP
-    >>> print(run(tasks, predictions).table())           # doctest: +SKIP
-
-`regexbench.datasets` carries the corpora this literature reports on, each
-loaded with the match semantics and syntax dialect it actually uses, so a
-number produced here can be put next to a published one.
+Every answer comes from running a real engine, so every difference reported is
+real. "No difference found" and "linear" mean nothing turned up in the strings
+tried, not that nothing could.
 """
 
-from ._parse import NonRegular, Unsupported
-from .agreement import crosscheck
-from .correctness import check, evaluate
-from .equivalence import equivalent, is_regular
-from .execute import MatchTimeout, match_many, safe_fullmatch, safe_search
-from .harness import CandidateResult, SuiteReport, TaskResult, pass_at_k, run
-from .safety import attack_strings, screen
-from .types import (
-    Agreement,
-    CorrectnessResult,
-    CrosscheckResult,
-    Dialect,
-    EquivalenceResult,
-    Report,
-    Risk,
-    SafetyResult,
-    Semantics,
-    Task,
-    Verdict,
-)
+from importlib.metadata import PackageNotFoundError, version
 
-__version__ = "0.4.1"
+from .check import Check, Failure, check
+from .compare import Comparison, Difference, compare
+from .engines import ENGINES, EngineUnavailable, Outcome, PatternError, run
+from .safety import Safety, safety
+
+try:
+    __version__ = version("regexbench")
+except PackageNotFoundError:  # pragma: no cover - running from a source tree
+    __version__ = "0+unknown"
 
 __all__ = [
-    "Agreement",
-    "CandidateResult",
-    "CorrectnessResult",
-    "CrosscheckResult",
-    "Dialect",
-    "EquivalenceResult",
-    "MatchTimeout",
-    "NonRegular",
-    "Report",
-    "Risk",
-    "SafetyResult",
-    "Semantics",
-    "SuiteReport",
-    "Task",
-    "TaskResult",
-    "Unsupported",
-    "Verdict",
-    "__version__",
-    "attack_strings",
+    "ENGINES",
+    "Check",
+    "Comparison",
+    "Difference",
+    "EngineUnavailable",
+    "Failure",
+    "Outcome",
+    "PatternError",
+    "Safety",
     "check",
-    "crosscheck",
-    "equivalent",
-    "evaluate",
-    "is_regular",
-    "match_many",
-    "pass_at_k",
+    "compare",
     "run",
-    "safe_fullmatch",
-    "safe_search",
-    "screen",
+    "safety",
 ]

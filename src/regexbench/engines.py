@@ -74,7 +74,7 @@ try:
     engine = importlib.import_module(request["module"])
     method = getattr(engine.compile(request["pattern"]), request["mode"])
 except Exception as exc:
-    print(json.dumps({"error": "%s: %s" % (type(exc).__name__, exc)}), flush=True)
+    print(json.dumps({"error": str(exc) or type(exc).__name__}), flush=True)
     raise SystemExit(0)
 
 for text in request["texts"]:

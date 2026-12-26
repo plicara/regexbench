@@ -11,21 +11,8 @@ PyPI packages, from Stack Overflow posts, and from regexlib.com.
 > Expressions*, ESEC/FSE 2019.
 > <https://github.com/VTLeeLab/LinguaFranca-FSE19> — MIT licensed.
 
-This is the one place a third-party corpus is checked in, and it is a test
-fixture rather than a benchmark: no prompts, no references, nothing to score a
-model against. The loaders in `regexbench.datasets` still redistribute nothing
-and take a path to files you download.
+This is the one place a third-party corpus is checked in, and it is a test fixture: no prompts, no answers, nothing to score.
 
-It is here because every wrong-answer bug this engine has shipped was a
-construct nobody thought to write a test for, and a corpus of patterns nobody
-curated is the cheapest way to keep meeting those. The first ten lines are
-the patterns that exposed the six bugs found this way; the rest is a
-deterministic sample, 90 crosscheckable and 25 refused from each corpus, so
-the suite exercises both the answers and the refusals.
+`tests/test_compare.py` pairs each pattern with a small edit of itself and checks that every difference `compare` reports is one `re` confirms. A corpus nobody curated keeps meeting constructs nobody thought to write a test for.
 
-Sampled with `crosscheck` at the commit that fixed those six bugs. To rebuild
-it, or to run the full half-million rather than this sample:
-
-```bash
-regexbench crosscheck uniq-regexes-8.json --registry pypi
-```
+The first ten lines are the patterns that exposed bugs in the 0.4 engine; the rest is a deterministic sample from each corpus. To try a larger set, download a corpus from the LinguaFranca artifact.
