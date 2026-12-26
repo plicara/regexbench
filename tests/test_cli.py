@@ -1,4 +1,9 @@
 import json
+import os
+import subprocess
+import sys
+
+import pytest
 
 from regexbench.cli import main
 
@@ -70,10 +75,66 @@ def test_compare_json_names_both_sides_and_counts_what_it_left_out(capsys):
     assert data["mode"] == "fullmatch"
     assert data["skipped"] > 0
     code, out = run(capsys, "compare", r"\d+", "[0-9]+", "--limit", "1")
-    assert "showing the shortest 1" in out.out
+    assert "showing 1)" in out.out
 
 
 def test_safety_names_the_mode_it_tested(capsys):
     code, out = run(capsys, "safety", "a+", "--fullmatch")
     assert code == 0
     assert out.out.startswith("linear (fullmatch)")
+
+
+def test_compare_json_shows_what_each_side_extracted(capsys):
+    code, out = run(capsys, "compare", "a.*b", "a.*?b", "--search", "--json")
+    assert code == 1
+    first = json.loads(out.out)["differences"][0]
+    assert first["matched_by"] == "both"
+    assert first["a"]["text"] != first["b"]["text"]
+    code, _ = run(capsys, "compare", "a.*b", "a.*?b", "--search", "--match-only")
+    assert code == 0
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["check", "a"],  # no strings
+        ["compare", r"(?<n>a+)b", r"(?<n>a*)b", "--engine", "re2"],  # no strings can be built
+        ["safety", r"(?<n>a+)+$", "--engine", "re2"],
+    ],
+)
+def test_no_answer_exits_two_rather_than_all_clear(capsys, argv):
+    if "re2" in argv:
+        pytest.importorskip("re2")
+    code, out = run(capsys, *argv)
+    assert code == 2
+    assert "no difference found" not in out.out and "linear" not in out.out
+
+
+def test_a_compare_that_hangs_exits_two(capsys, tmp_path):
+    path = tmp_path / "examples.json"
+    path.write_text(json.dumps({"reject": ["a" * n + "!" for n in range(40, 50)]}))
+    argv = ["compare", r"^(a|aa)+$", r"^(a|aa)+$", "--examples", str(path), "--timeout", "0.1"]
+    code, out = run(capsys, *argv, "--json")
+    assert code == 2
+    assert json.loads(out.out)["inconclusive"] is True
+
+
+@pytest.mark.parametrize(
+    "content", ['{"match": "abc"}', '{"match": null}', "[]", "{", '{"match": [1]}']
+)
+def test_a_malformed_examples_file_exits_two(capsys, tmp_path, content):
+    path = tmp_path / "examples.json"
+    path.write_text(content)
+    code, out = run(capsys, "check", "a", "--examples", str(path))
+    assert code == 2 and str(path) in out.err
+
+
+@pytest.mark.parametrize("extra", [[], ["--json"]])
+def test_a_terminal_that_cannot_print_a_character_still_gets_the_answer(extra):
+    result = subprocess.run(
+        [sys.executable, "-m", "regexbench.cli", "compare", r"\d+", "[0-9]+", *extra],
+        env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1 and "\\u0663" in result.stdout

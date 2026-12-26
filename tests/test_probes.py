@@ -32,11 +32,6 @@ def test_probes_include_the_examples_given():
     assert "needle" in probes([r"a+"], ["needle"])
 
 
-def test_ascii_leaves_out_non_ascii_strings():
-    assert any(not text.isascii() for text in probes([r"\d"]))
-    assert all(text.isascii() for text in probes([r"\d"], ascii=True))
-
-
 def test_a_pattern_python_cannot_parse_still_gets_its_examples_tried():
     assert "[[:alpha:]]x" not in probes([r"[[:alpha:]"])
     assert "abc" in probes([r"[[:alpha:]"], ["abc"])

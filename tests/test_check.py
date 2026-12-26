@@ -1,3 +1,5 @@
+import pytest
+
 from regexbench import check
 
 
@@ -25,3 +27,8 @@ def test_a_string_that_hangs_counts_as_a_failure():
 def test_search_mode_accepts_a_match_anywhere():
     assert check(r"\d", match=["a1b"], mode="search").ok
     assert not check(r"\d", match=["a1b"]).ok
+
+
+def test_checking_nothing_is_an_error_not_a_pass():
+    with pytest.raises(ValueError, match="nothing to check"):
+        check(r"\d+")
